@@ -2,7 +2,8 @@
 
 ## Frozen release versus scene generation
 
-`formal48-v1` is defined by the checked-in manifest, environments, instruction pools, step limits,
+This branch tracks the [formal48-v2-rc1 candidate](PROTOCOL_V2.md). The reference revision for
+formal48-v1 is 82760d7. Each version is defined by its manifest, environments, instruction pools, step limits,
 and seeds. `protocol.lock.json` hashes the critical implementation and inputs. The validator fails
 when they change. The hash detects drift; it does not certify scientific validity or runtime success.
 
@@ -16,11 +17,13 @@ update membership and step limits, regenerate expert-solvable seeds and initial 
 GPU environment, and document the changed protocol. Then explicitly refresh hashes:
 
 ```bash
-python3 tools/lock_protocol.py --version YOUR_NEW_PROTOCOL_VERSION
+python3 tools/lock_protocol.py --candidate --version YOUR_NEW_PROTOCOL_VERSION
 python3 tools/validate_repo.py
 python3 -m pytest -q tests
 ```
 
+Candidate locks are ineligible for formal scoring. Refresh only in a private checkout with all
+48 reviewed episode files present. Keep the digests in Git and the files outside Git.
 Do not refresh the lock merely to silence a failing check. `suite/gen_yaml.py` exports a copy of the
 frozen manifest to `out/scenes_v2.yaml` and refuses to overwrite the official manifest.
 

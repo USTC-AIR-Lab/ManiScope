@@ -5,7 +5,7 @@ S = [
  # D1 skill x object
  ("D1-01","D1",1,"move_cup_pad","Move the cup onto the pad",[16],1),
  ("D1-02","D1",1,"press_novel_bell","Press the call bell",[6,5],1),
- ("D1-03","D1",1,"move_pillbottle_coaster","Move the pill bottle onto the coaster",[14,30],0),
+ ("D1-03","D1",1,"move_can_coaster","Move the can onto the coaster",[26,30],0),
  ("D1-04","D1",2,"place_wineglass_coaster","Put the wine glass on the coaster",[30,28],1),
  ("D1-05","D1",2,"hammer_with_mallet","Beat the block with the wooden mallet",[2],1),
  ("D1-06","D1",2,"stamp_seal_notebook","Stamp the seal onto the notebook",[49],0),

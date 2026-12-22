@@ -25,7 +25,7 @@ if _PE.get("desc"):
 ROOT = os.path.dirname(HERE)
 AX = {"skill_x_object": "D1 Skill x object", "skill_x_spatial": "D2 Skill x spatial",
       "attribute_binding": "D3 Attribute binding", "instruction_structure": "D4 Referring expressions",
-      "skill_x_skill_temporal": "D5 Skill sequences", "mixture": "D6 Mixture"}
+      "skill_x_skill_temporal": "D5 Skill sequences", "mixture": "D7 Mixture"}
 
 d = yaml.safe_load(open(os.path.join(HERE, "scenes_v2.yaml"), encoding="utf-8"))
 meta = {}

@@ -2,10 +2,9 @@ meta:
   episodes: 50
   task_config: demo_clean
   instruction_type: unseen
-  smoke_threshold: Historical expert feasibility screening; frozen seeds are bundled.
+  smoke_threshold: Historical feasibility observations from v1. Episode lists are held privately.
   formal_scenes: 48
-  formal_note: 'ManipScope formal48-v1: frozen 48-scene membership. Historical scene
-    changes are not silently included.'
+  formal_note: Candidate formal48-v2-rc1 keeps the 48 v1 identifiers. See docs/PROTOCOL_V2.md.
 tiers:
   L1: Single substitution; 0-1 distractors; one action stage
   L2: One new variable with attribute distractors, or two action stages
@@ -31,7 +30,7 @@ axes:
       tier: 1
       source: generated
       criterion: 'on'
-      context: Bedside medicine
+      context: Drink service
       baseline:
       - place_can_basket
       - place_empty_cup

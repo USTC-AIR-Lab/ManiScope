@@ -1,8 +1,6 @@
-from copy import deepcopy
 from ._base_task import Base_Task
+from ._robot_state import press_side, valid_press
 from .utils import *
-import sapien
-import math
 
 
 class click_alarmclock(Base_Task):
@@ -37,11 +35,10 @@ class click_alarmclock(Base_Task):
             is_static=True,
         )
         self.add_prohibit_area(self.alarm, padding=0.05)
-        self.check_arm_function = self.is_left_gripper_close if self.alarm.get_pose().p[0] < 0 else self.is_right_gripper_close
 
     def play_once(self):
         # Determine which arm to use based on alarm clock's position (right if positive x, left otherwise)
-        arm_tag = ArmTag("right" if self.alarm.get_pose().p[0] > 0 else "left")
+        arm_tag = ArmTag(press_side(self.alarm))
 
         # Move the gripper above the top center of the alarm clock and close the gripper to simulate a click
         # Note: although the code structure resembles a grasp, it is used here to simulate a touch/click action
@@ -59,34 +56,15 @@ class click_alarmclock(Base_Task):
             ],
         ))
 
-        # Move the gripper downward to press the top button of the alarm clock
-        self.move(self.move_by_displacement(arm_tag, z=-0.065))
-        # Check whether the simulated click action was successful
-        self.check_success()
+        self.press_and_retreat(arm_tag, 0.065)
 
-        # Move the gripper back to the original height (not lifting the alarm clock)
-        self.move(self.move_by_displacement(arm_tag, z=0.065))
-        # Optionally check success again
-        self.check_success()
-
-        # Record information about the alarm clock and the arm used
         self.info["info"] = {
             "{A}": f"046_alarm-clock/base{self.alarmclock_id}",
             "{a}": str(arm_tag),
         }
         return self.info
 
-
     def check_success(self):
-        if self.stage_success_tag:
-            return True
-        if not self.check_arm_function():
-            return False
-        alarm_pose = self.alarm.get_contact_point(0)[:3]
-        positions = self.get_gripper_actor_contact_position("046_alarm-clock")
-        eps = [0.03, 0.03]
-        for position in positions:
-            if (np.all(np.abs(position[:2] - alarm_pose[:2]) < eps) and abs(position[2] - alarm_pose[2]) < 0.03):
-                self.stage_success_tag = True
-                return True
-        return False
+        if not self.stage_success_tag:
+            self.stage_success_tag = valid_press(self, self.alarm, eps=(0.03, 0.03))
+        return self.stage_success_tag

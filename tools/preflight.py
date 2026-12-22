@@ -1,11 +1,44 @@
 """Validate evaluation inputs without importing simulation or model packages."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import yaml
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_frozen_episodes(task, count, *, offset=0, root=ROOT):
+    """Return (seed, log identifier) pairs. Keep the actual seed out of run logs."""
+    if not re.fullmatch(r"[A-Za-z0-9_]+", task):
+        raise ValueError("Invalid task name")
+    if count < 1 or offset < 0:
+        raise ValueError("Episode count must be positive and offset nonnegative")
+    relative = f"suite/seeds/{task}.json"
+    path = root / relative
+    if not path.is_file():
+        lock = root / "protocol.lock.json"
+        if lock.is_file() and relative in json.loads(lock.read_text())["sha256"]:
+            raise RuntimeError(f"{task}: missing frozen seeds. Generate development seeds "
+                               "with suite/gen_seeds.py (see suite/seeds/README.md).")
+        return None  # Unlisted RoboTwin tasks can search for expert-solvable seeds.
+
+    raw = path.read_bytes()
+    data = json.loads(raw)
+    seeds = data.get("seeds") if isinstance(data, dict) else None
+    if not isinstance(seeds, list) or data.get("task", task) != task:
+        raise ValueError(f"{task}: invalid seed file or task mismatch")
+    if not all(type(seed) is int and 0 <= seed < 2**32 for seed in seeds):
+        raise ValueError(f"{task}: seeds must be unsigned 32-bit integers")
+    if len(set(seeds)) != len(seeds) or data.get("count", len(seeds)) != len(seeds):
+        raise ValueError(f"{task}: duplicate seeds or count mismatch")
+    if offset + count > len(seeds):
+        raise RuntimeError(f"{task}: fewer frozen seeds than requested episodes at offset {offset}")
+
+    # The file digest and row number identify the same episode across diagnostic chunks.
+    tag = hashlib.sha256(raw).hexdigest()[:16]
+    return [(seeds[i], f"{tag}.{i}") for i in range(offset, offset + count)]
+
 
 def validate(tasks, episodes, task_config, frozen=True, root=ROOT):
     errors = []
@@ -19,15 +52,12 @@ def validate(tasks, episodes, task_config, frozen=True, root=ROOT):
         for folder, suffix in [("envs", ".py"), ("description/task_instruction", ".json")]:
             if not (root / folder / (task + suffix)).is_file():
                 errors.append(f"{task}: missing {folder} file")
-        if frozen:
-            p = root / "suite/seeds" / (task + ".json")
-            if not p.is_file():
-                errors.append(f"{task}: missing frozen seeds (formal seed lists are held by the organizers; "
-                              "generate development seeds with suite/gen_seeds.py)")
-            else:
-                data = json.loads(p.read_text())
-                if len(data.get("seeds", [])) < episodes:
-                    errors.append(f"{task}: fewer frozen seeds than requested episodes")
+        if frozen and episodes > 0:
+            try:
+                if load_frozen_episodes(task, episodes, root=root) is None:
+                    errors.append(f"{task}: missing frozen seeds")
+            except (ValueError, RuntimeError, OSError) as exc:
+                errors.append(str(exc))
     return errors
 
 def main():

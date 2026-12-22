@@ -1,0 +1,24 @@
+{
+  "seen": [
+    "Throw {A} into {B}.",
+    "Toss {A} into {B}.",
+    "Drop {A} into {B}.",
+    "Discard {A} in {B}.",
+    "Dispose of {A} in {B}.",
+    "Throw away {A} into {B}.",
+    "Dump {A} into {B}.",
+    "Toss {A} into {B} on the left of the table.",
+    "Throw {A} into {B} to the left of the table.",
+    "Discard {A} into {B} on the left.",
+    "Drop {A} into {B} on the left.",
+    "Get rid of {A} by dropping it into {B}."
+  ],
+  "unseen": [
+    "Throw {A} away into {B}.",
+    "Toss {A} away into {B}.",
+    "Dispose of {A} into {B}.",
+    "Throw {A} out into {B}.",
+    "Discard {A} in {B} on the left of the table.",
+    "Dump {A} into {B} on the left."
+  ]
+}

@@ -9,7 +9,7 @@ from ._compo_scene import CompoScene
 
 class attr_size_rank_middle(CompoScene):
     A_DESC = 'medium block'
-    SHUFFLE_SLOTS = ['target', 'd1', 'd2']
+    SHUFFLE_SLOTS = ['target', 'small', 'big']
     GOAL = {'type': 'lift', 'dz': 0.06}
     SPEC = [{'role': 'target',
              'kind': 'box',

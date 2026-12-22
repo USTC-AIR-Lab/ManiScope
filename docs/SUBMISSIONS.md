@@ -1,5 +1,8 @@
 # Submitting an evaluation
 
+This branch is a [protocol candidate](PROTOCOL_V2.md). Use revision 82760d7 for the
+published v1 benchmark. The candidate can produce development submissions only.
+
 Status: **v0.1 of the participation protocol.** The interfaces, file formats, schedule and
 credential channel below are in force. Credentials go to
 <sayleefilipski@gmail.com> and nowhere else — never into an issue, a pull request, a log or a

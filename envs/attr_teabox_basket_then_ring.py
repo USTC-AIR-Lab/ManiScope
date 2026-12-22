@@ -24,7 +24,7 @@ class attr_teabox_basket_then_ring(CompoScene):
              'kind': 'model',
              'model': '035_apple',
              'ids': [0, 1],
-             'region': [[-0.21000000000000002, -0.12000000000000001], [0.01, 0.07]],
+             'region': [[-0.21000000000000002, -0.12000000000000001], [-0.15, -0.1]],
              'qpos': [1, 0, 0, 0]},
             {'role': 'breadbasket',
              'kind': 'model',

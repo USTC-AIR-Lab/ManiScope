@@ -2,11 +2,10 @@
 import os
 import json
 from ._base_task import Base_Task
+from ._placement_judge import supported_placement
+from ._robot_state import grippers_open
 from .utils import *
-import sapien
-import math
 from ._GLOBAL_CONFIGS import *
-from copy import deepcopy
 
 
 class move_cup_pad(Base_Task):
@@ -124,44 +123,38 @@ class move_cup_pad(Base_Task):
         return self.info
 
     def check_success(self):
-        stapler_pose = self.stapler.get_pose().p
-        stapler_qpose = np.abs(self.stapler.get_pose().q)
-        target_pos = self.pad.get_pose().p
-        # Use the 11 x 6 cm pad footprint with a 5 mm y margin. Record the original 2 cm tolerance separately; do not treat the rotationally symmetric cup like an oriented stapler.
-
-
-        #
-
-
-        PAD_HALF = [0.055, 0.03]
-        eps = [float(os.environ.get("CUP_PAD_EPS_X", PAD_HALF[0])),
-               float(os.environ.get("CUP_PAD_EPS_Y", PAD_HALF[1] + 0.005)),
+        cup = self.stapler  # Historical actor name, also used by the diagnostic scripts.
+        delta = cup.get_pose().p - self.pad.get_pose().p
+        eps = [float(os.environ.get("CUP_PAD_EPS_X", 0.055)),
+               float(os.environ.get("CUP_PAD_EPS_Y", 0.035)),
                float(os.environ.get("CUP_PAD_EPS_Z", 0.02))]
-        STRICT_EPS = [0.02, 0.02, 0.01]   # Retain source position/orientation checks only as diagnostic comparisons; the current cup predicate uses its footprint-based placement requirement.
-
-
-        d = stapler_pose - target_pos
-        pos_ok = bool(np.all(abs(d) < np.array(eps)))
-        pos_strict = bool(np.all(abs(d) < np.array(STRICT_EPS)))
-        ori_ok = bool((stapler_qpose.max() - stapler_qpose.min()) < 0.02)
-        released = bool(self.robot.is_left_gripper_open() and self.robot.is_right_gripper_open())
-
-
-        # Record pos_ok (pad footprint), pos_strict (original 2 cm tolerance), and ori_ok (diagnostic only).
-
-
-        if released and pos_ok and not self._logged:
+        if not np.all(np.abs(delta) < eps) or not grippers_open(self.robot):
+            return False
+        if not supported_placement(self.scene, cup, self.pad, "on"):
+            return False
+        if not self._logged:
             self._logged = True
-            path = os.environ.get("CUP_PAD_LOG", "")
-            if path:
-                try:
-                    with open(path, "a", encoding="utf-8") as f:
-                        f.write(json.dumps({"episode": int(getattr(self, "test_num", -1)),
-                                            "pos_ok": pos_ok, "pos_strict": pos_strict,
-                                            "ori_ok": ori_ok,
-                                            "dx": round(float(d[0]), 4), "dy": round(float(d[1]), 4),
-                                            "dz": round(float(d[2]), 4),
-                                            "r_xy": round(float(np.hypot(d[0], d[1])), 4)}) + "\n")
-                except OSError:
-                    pass
-        return bool(pos_ok and released)
+            self._log_placement(delta)
+        return True
+
+    def _log_placement(self, delta):
+        """Keep the source stapler's tighter pose tests as diagnostics only."""
+        path = os.environ.get("CUP_PAD_LOG")
+        if not path:
+            return
+        q = np.abs(self.stapler.get_pose().q)
+        record = {
+            "episode": int(getattr(self, "test_num", -1)),
+            "pos_ok": True,
+            "pos_strict": bool(np.all(np.abs(delta) < [0.02, 0.02, 0.01])),
+            "ori_ok": bool(q.max() - q.min() < 0.02),
+            "dx": round(float(delta[0]), 4),
+            "dy": round(float(delta[1]), 4),
+            "dz": round(float(delta[2]), 4),
+            "r_xy": round(float(np.hypot(*delta[:2])), 4),
+        }
+        try:
+            with open(path, "a", encoding="utf-8") as stream:
+                stream.write(json.dumps(record) + "\n")
+        except OSError as exc:
+            print(f"Could not record cup placement: {exc}")

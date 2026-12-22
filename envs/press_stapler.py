@@ -1,6 +1,6 @@
 from ._base_task import Base_Task
 from .utils import *
-from ._GLOBAL_CONFIGS import *
+from ._robot_state import stapler_pressed
 
 
 class press_stapler(Base_Task):
@@ -37,19 +37,13 @@ class press_stapler(Base_Task):
 
         # Move the stapler down slightly to press it
         self.move(
-            self.grasp_actor(self.stapler, arm_tag=arm_tag, pre_grasp_dis=0.02, grasp_dis=0.02, contact_point_id=2))
+            self.grasp_actor(self.stapler, arm_tag=arm_tag, pre_grasp_dis=0.02, grasp_dis=0.02, contact_point_id=2),
+            on_step=self.check_success)
 
         self.info["info"] = {"{A}": f"048_stapler/base{self.stapler_id}", "{a}": str(arm_tag)}
         return self.info
 
     def check_success(self):
-        if self.stage_success_tag:
-            return True
-        stapler_pose = self.stapler.get_contact_point(2)[:3]
-        positions = self.get_gripper_actor_contact_position("048_stapler")
-        eps = [0.03, 0.03]
-        for position in positions:
-            if (np.all(np.abs(position[:2] - stapler_pose[:2]) < eps) and abs(position[2] - stapler_pose[2]) < 0.03):
-                self.stage_success_tag = True
-                return True
-        return False
+        if not self.stage_success_tag:
+            self.stage_success_tag = stapler_pressed(self, self.stapler)
+        return self.stage_success_tag

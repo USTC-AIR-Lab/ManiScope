@@ -1,11 +1,11 @@
 {
   "seen": [
-    "Put the {A} to the right of the plastic box.",
-    "Place the {A} to the right of the plastic box.",
-    "Put the {A} to the right of the plastic box with {a}."
+    "Put the {A} upright to the right of the plastic box.",
+    "Place the {A} upright to the right of the plastic box.",
+    "Put the {A} upright to the right of the plastic box with {a}."
   ],
   "unseen": [
-    "Put the {A} to the right of the plastic box.",
-    "Please put the {A} to the right of the plastic box."
+    "Put the {A} upright to the right of the plastic box.",
+    "Please put the {A} upright to the right of the plastic box."
   ]
 }

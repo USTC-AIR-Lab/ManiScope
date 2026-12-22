@@ -8,7 +8,7 @@ from ._compo_scene import CompoScene
 
 
 class card_right_of_scanner(CompoScene):
-    A_DESC = 'payment card'
+    A_DESC = 'payment sign'
     GOAL = {'type': 'rel', 'ref': 'scanner', 'dir': 'right', 'gap': [0.05, 0.22], 'min_start': 0.18}
     SPEC = [{'role': 'target',
              'kind': 'model',

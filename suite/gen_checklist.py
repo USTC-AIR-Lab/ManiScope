@@ -11,44 +11,49 @@ AXIS = [("skill_x_object", "D1 Skill x object", "Reuse skills with new objects")
         ("attribute_binding", "D3 Attribute binding", "Select the target by its requested attributes"),
         ("instruction_structure", "D4 Referring expressions", "Resolve the referring expression to identify the target"),
         ("skill_x_skill_temporal", "D5 Skill sequences", "Compose two source skills in an ordered sequence"),
-        ("mixture", "D6 Mixture", "Combine multiple task requirements")]
+        ("mixture", "D7 Mixture", "Combine multiple task requirements")]
 
 
-def goal_zh(g, spec):
-    def role(r):
-        for p in spec:
-            if p["role"] == r:
-                return p.get("desc") or (p.get("model", "").split("_", 1)[-1]
-                                         if p["kind"] == "model" else "block")
-        return r
-    t = g.get("type")
-    who = role(g.get("who", "target"))
-    if t == "lift":
-        return "Lift target clear of the table by >%.2fm" % g.get("dz", 0.06)
-    if t == "moved":
-        return "Target displacement >%.2fm" % g.get("eps", 0.05)
-    if t in ("on", "stack"):
-        e = g.get("eps", [0.035, 0.035, 0.03])
-        v = "Stack" if t == "stack" else "Place"
-        return "%s %s above %s (xy tolerance +/-%.03gm), both grippers open" % (who, v, role(g["ref"]), e[0])
-    if t == "in":
-        return "%s inside %s (xy distance <%.02fm, above container opening), both grippers open" % (
-            who, role(g["ref"]), g.get("r", 0.12))
-    if t == "rel":
-        d = {"left": "left", "right": "right", "front": "front", "behind": "behind"}[g.get("dir", "left")]
-        lo, hi = g.get("gap", [0.05, 0.22])
-        return "%s on the %s reference %s side (gap %.02f-%.02fm, lateral tolerance), both grippers open" % (
-            who, role(g["ref"]), d, lo, hi)
-    if t == "between":
-        a, b = g["refs"]
-        return "%s near midpoint of %s and %s (<%.02fm), both grippers open" % (
-            who, role(a), role(b), g.get("lat", 0.09))
-    if t == "press":
-        return "Gripper at %s press point; object displacement <%.02fm" % (
-            role(g.get("ref", "target")), g.get("max_move", 0.04))
-    if t == "seq":
-        return " **→** ".join("①②③"[i] + goal_zh(x, spec) for i, x in enumerate(g["stages"]))
-    return str(t)
+def role_labels(scene):
+    labels = {p["role"]: p.get("desc") or p.get("model", "block").split("_", 1)[-1] for p in scene["spec"]}
+    labels["target"] = scene.get("desc") or labels["target"]
+    return labels
+
+
+def describe_goal(goal, labels):
+    kind = goal["type"]
+    who = labels[goal.get("who", "target")]
+    ref = labels.get(goal.get("ref"), who)
+    if kind == "lift":
+        return f"Lift the {who} with gripper contact and more than {goal.get('dz', 0.10):g} m of clearance"
+    if kind == "moved":
+        return f"Move the {who} by more than {goal.get('eps', 0.05):g} m"
+    if kind in ("on", "stack"):
+        eps = goal.get("eps", [0.03, 0.03] if kind == "stack" else [0.035, 0.035])
+        return (f"Settle the {who} on the {ref} with both grippers open "
+                f"(x and y errors below {eps[0]:g} and {eps[1]:g} m)")
+    if kind == "in":
+        return (f"Release the {who} inside the {ref} with support and both grippers open "
+                f"(horizontal distance below {goal.get('r', 0.07):g} m)")
+    if kind == "rel":
+        direction = {"left": "left of", "right": "right of", "front": "in front of", "behind": "behind"}
+        lo, hi = goal.get("gap", (0.04, 0.30))
+        upright = " upright" if goal.get("upright") else ""
+        return (f"Place the {who}{upright} {direction[goal.get('dir', 'left')]} the {ref} "
+                f"(gap {lo:g}–{hi:g} m) with both grippers open")
+    if kind == "between":
+        a, b = (labels[r] for r in goal["refs"])
+        return f"Release the {who} within {goal.get('lat', 0.09):g} m of the midpoint of {a} and {b}"
+    if kind == "press":
+        return (f"Contact the {ref} button with the closed gripper on its side "
+                f"before displacement reaches {goal.get('max_move', 0.04):g} m")
+    if kind == "beat":
+        return f"Touch the selected {who} with the aligned {labels[goal['tool']]} head"
+    if kind == "dual_carry_to":
+        return f"Lift the {who} by both handles more than {goal.get('dz', 0.06):g} m and release it at rest on the {ref}"
+    if kind == "seq":
+        return " **→** ".join(describe_goal(stage, labels) for stage in goal["stages"])
+    raise ValueError(f"Unknown goal type {kind!r}")
 
 
 def main():
@@ -59,8 +64,7 @@ def main():
            "**Inspect both selection and physical-goal predicates:**",
            "1. Target-selection guards depend on the task implementation.",
            "2. The physical goal specifies the required end state or ordered sequence.", "",
-           "Expert yield is a feasibility observation, not policy performance;",
-           "Some handwritten scenes retain earlier feasibility records.", ""]
+           "The expert column contains historical v1 feasibility observations.", ""]
     n = 0
     for key, title, desc in AXIS:
         scs = (y["axes"].get(key) or {}).get("scenes") or []
@@ -78,8 +82,9 @@ def main():
                 instr = "See `envs/%s.py`" % name
                 cond = sc.get("note") or "Handwritten predicate"
             else:
-                instr = t["instr"].replace("{A}", t.get("desc") or "target").replace("{a}", "specified arm")
-                cond = goal_zh(t["goal"], t["spec"])
+                labels = role_labels(t)
+                instr = t["instr"].replace("{A}", labels["target"]).replace("{a}", "specified arm")
+                cond = describe_goal(t["goal"], labels)
             out.append("| %d | `%s` | %s | L%s | %s | %s | %s | %s |" % (
                 n, name, sc.get("context", ""), sc.get("tier", "?"), instr, cond, deps, sc.get("smoke", "")))
 

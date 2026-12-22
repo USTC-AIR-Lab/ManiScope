@@ -57,7 +57,8 @@ def check(sc):
         if p is None:
             bad.append("%s: GOAL references missing role %r" % (sc["name"], r)); continue
         if p["kind"] != "model":
-            if p["kind"] == "box":
+            # Bare blocks are supported for lift and displacement tasks only.
+            if p["kind"] == "box" and sc["goal"]["type"] not in ("lift", "moved"):
                 bad.append("%s: role %r is a bare create_box block with limited place/grasp feasibility"
                            " (inspect the recorded feasibility probes)" % (sc["name"], r))
             continue
@@ -131,7 +132,7 @@ def normalize(sc):
 
     anchors = {p["rel"] for p in sc["spec"] if p.get("rel") and p["role"] in manip}
     for p in sc["spec"]:
-        if p["role"] in anchors and "region" in p:
+        if p["role"] in anchors and "region" in p and not sc.get("nearest"):
             p["region"] = [[-0.06, 0.06], clamp(p["region"])[1]]
     if placement:
         used = []
@@ -317,30 +318,25 @@ for sc in SCENES:
     rel_layout(sc)
     fix_containers(sc)
     canon_pose(sc)
+    if sc["name"] == "ref_block_on_plate_mix":
+        # Leave space between the plate rim and the toy car, even at the closest draw.
+        by_role = {p["role"]: p for p in sc["spec"]}
+        by_role["plate"]["region"][0] = [-0.015, 0.025]
+        by_role["mix_distractor"]["region"][0] = [-0.22, -0.18]
 
 problems = []
-# Instruction templates must include {A} so placeholder filtering can bind episode metadata; literal object names can produce an empty instruction pool.
-
-
-for _sc in SCENES:
-    if "{A}" not in _sc.get("instr", ""):
-        problems.append("%s: instruction template is missing {A}; evaluation requires this placeholder"
-                        % _sc["name"])
-
 for sc in SCENES:
-    if sc["name"] in KEEP_EXISTING:
-        continue
-    if sc["goal"]["type"] == "lift" or sc["goal"]["type"] == "moved":
-        # For lift-only tasks, bare blocks are valid; check contact-point metadata.
-        problems += [b for b in check(sc) if "bare block" not in b]
-    else:
-        problems += check(sc)
+    if "{A}" not in sc.get("instr", ""):
+        problems.append("%s: instruction template is missing {A}" % sc["name"])
+    if sc["name"] not in KEEP_EXISTING:
+        problems.extend(check(sc))
 if problems:
     print("=== Candidate validation failed ===")
     for p in problems:
         print("  " + p)
     raise SystemExit(1)
-print("Validation passed: manipulated objects in %d scenes have supported grasps" % len(SCENES))
+n_candidates = sum(sc["name"] not in KEEP_EXISTING for sc in SCENES)
+print(f"Candidate metadata validated for {n_candidates} generated scenes")
 
 for sc in SCENES:
     if sc["name"] in KEEP_EXISTING:
@@ -370,7 +366,15 @@ for sc in SCENES:
         "\n".join(head) + "\n" + "\n".join(body))
 
     i = sc["instr"]
-    ins = {"seen": [i, i.replace("Put", "Place").replace("Pick up", "Grab"), i[:-1] + " with {a}."],
+    action = sc["goal"]["type"]
+    if action == "seq":
+        # CompoScene binds {a} to the first stage. Later stages may use the opposite arm.
+        variant = i.replace(", then ", " with {a}, then ", 1)
+    elif action.startswith("dual_"):
+        variant = i.replace("Lift ", "Raise ", 1)
+    else:
+        variant = i[:-1] + " with {a}."
+    ins = {"seen": [i, i.replace("Put", "Place").replace("Pick up", "Grab"), variant],
            "unseen": [i, "Please " + i[0].lower() + i[1:]],
            "_note": "%s %s L%d;predicate=%s;generated from suite/table.py" % (
                sc["id"], DIMNAME[sc["dim"]], sc["tier"], sc["goal"]["type"])}

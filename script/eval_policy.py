@@ -1,3 +1,5 @@
+import ast
+from contextlib import nullcontext
 import sys
 import os
 import time
@@ -5,43 +7,31 @@ import subprocess
 
 sys.path.append("./")
 sys.path.append(f"./policy")
-sys.path.append("./description/utils")
 from envs import CONFIGS_PATH
 from envs.utils.create_actor import UnStableError
 
-import numpy as np
 from pathlib import Path
-from collections import deque
-import traceback
 
 import yaml
 from datetime import datetime
 import importlib
 import argparse
-import pdb
 
-from generate_episode_instructions import *
+from description.utils.generate_episode_instructions import sample_episode_instruction
+from tools.preflight import load_frozen_episodes
 
 current_file_path = os.path.abspath(__file__)
 parent_directory = os.path.dirname(current_file_path)
 
 
 def class_decorator(task_name):
-    envs_module = importlib.import_module(f"envs.{task_name}")
-    try:
-        env_class = getattr(envs_module, task_name)
-        env_instance = env_class()
-    except:
-        raise SystemExit("No Task")
-    return env_instance
+    module = importlib.import_module(f"envs.{task_name}")
+    return getattr(module, task_name)()
 
 
 def eval_function_decorator(policy_name, model_name):
-    try:
-        policy_model = importlib.import_module(policy_name)
-        return getattr(policy_model, model_name)
-    except ImportError as e:
-        raise e
+    return getattr(importlib.import_module(policy_name), model_name)
+
 
 def get_camera_config(camera_type):
     camera_config_path = os.path.join(parent_directory, "../task_config/_camera_config.yml")
@@ -75,25 +65,10 @@ def get_eval_wrist_video_size(args):
     return f"{int(cfg['w'])}x{int(cfg['h'])}"
 
 
-# Optional left-wrist recordings improve bin visibility; EVAL_WRIST_VIDEO overrides the default.
-
-
-WRIST_VIDEO_DEFAULT_TASKS = {
-    "adjust_bottle_dustbin",
-    "put_bottles_dustbin",
-}
-
-
 def want_wrist_video(args):
-    # Only start wrist video when that camera is configured.
     if not args.get("camera", {}).get("collect_wrist_camera", True):
         return False
-    override = os.environ.get("EVAL_WRIST_VIDEO", "").strip()
-    if override:
-        return parse_bool(override)
-    # Record head-camera video by default; EVAL_WRIST_VIDEO=1 enables an additional wrist file.
-
-    return False
+    return parse_bool(os.environ.get("EVAL_WRIST_VIDEO", "").strip() or "0")
 
 
 def parse_bool(value):
@@ -127,7 +102,7 @@ def _result_suffix_from_task_config(task_config):
     return None
 
 
-def main(usr_args):
+def main(usr_args, *, probe=None):
     current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     task_name = usr_args["task_name"]
     task_config = usr_args["task_config"]
@@ -169,7 +144,7 @@ def main(usr_args):
     def get_embodiment_file(embodiment_type):
         robot_file = _embodiment_types[embodiment_type]["file_path"]
         if robot_file is None:
-            raise "No embodiment files"
+            raise ValueError(f"No embodiment files for {embodiment_type}")
         return robot_file
 
     with open(CONFIGS_PATH + "_camera_config.yml", "r", encoding="utf-8") as f:
@@ -189,7 +164,7 @@ def main(usr_args):
         args["embodiment_dis"] = embodiment_type[2]
         args["dual_arm_embodied"] = False
     else:
-        raise "embodiment items should be 1 or 3"
+        raise ValueError("embodiment must contain one or three entries")
 
     args["left_embodiment_config"] = get_embodiment_config(args["left_robot_file"])
     args["right_embodiment_config"] = get_embodiment_config(args["right_robot_file"])
@@ -204,6 +179,7 @@ def main(usr_args):
     else:
         save_dir = Path(f"eval_result/{task_name}/{policy_name}/{task_config}/{ckpt_setting}/{current_time}")
     save_dir.mkdir(parents=True, exist_ok=True)
+    args["eval_output_dir"] = save_dir
 
     if args["eval_video_log"]:
         video_save_dir = save_dir
@@ -238,9 +214,7 @@ def main(usr_args):
     seed = usr_args["seed"]
 
     st_seed = 100000 * (1 + seed)
-    suc_nums = []
     test_num = eval_num_episodes
-    topk = 1
 
     model = get_model(usr_args)
     st_seed, suc_num = eval_policy(task_name,
@@ -253,10 +227,8 @@ def main(usr_args):
                                    instruction_type=instruction_type,
                                    skip_get_obs_within_replan=skip_get_obs_within_replan,
                                    max_success_videos=max_success_videos,
-                                   max_failure_videos=max_failure_videos)
-    suc_nums.append(suc_num)
-
-    topk_success_rate = sorted(suc_nums, reverse=True)[:topk]
+                                   max_failure_videos=max_failure_videos,
+                                   probe=probe)
 
     result_suffix = _result_suffix_from_task_config(task_config)
     result_filename = f"_result_{result_suffix}.txt" if result_suffix is not None else "_result.txt"
@@ -264,7 +236,7 @@ def main(usr_args):
     result_text = (
         f"Timestamp: {current_time}\n\n"
         f"Instruction Type: {instruction_type}\n\n"
-        + "\n".join(map(str, np.array(suc_nums) / test_num))
+        + str(suc_num / test_num)
     )
     with open(file_path, "w") as file:
         file.write(result_text)
@@ -278,6 +250,174 @@ def main(usr_args):
     # return task_reward
 
 
+def _encoder(path, size):
+    return subprocess.Popen([
+        "ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pixel_format", "rgb24",
+        "-video_size", size, "-framerate", "10", "-i", "-", "-pix_fmt", "yuv420p",
+        "-vcodec", "libx264", "-crf", "23", str(path),
+    ], stdin=subprocess.PIPE)
+
+
+def _start_recording(env, args, video_size):
+    if env.eval_video_path is None:
+        return []
+    directory = Path(env.eval_video_path)
+    suffix = _result_suffix_from_task_config(args.get("task_config"))
+    stem = f"episode{env.test_num}" + (f"_{suffix}" if suffix else "")
+    head_path = directory / f".{stem}.tmp.mp4"
+    paths = [(head_path, f"{stem}.mp4")]
+    wrist = None
+    if want_wrist_video(args):
+        wrist_path = directory / f".{stem}_wrist.tmp.mp4"
+        paths.append((wrist_path, f"{stem}_wrist.mp4"))
+        wrist = _encoder(wrist_path, get_eval_wrist_video_size(args))
+    env._set_eval_video_ffmpeg(_encoder(head_path, video_size), wrist)
+    return paths
+
+
+def _finish_recording(env, paths, success, keep):
+    """Apply a single outcome and cap to the head and wrist views together."""
+    env._del_eval_video_ffmpeg()
+    folder = Path(env.eval_video_path) / ("success" if success else "failure")
+    saved = False
+    for source, filename in paths:
+        if not source.is_file():
+            continue
+        if not keep:
+            source.unlink()
+            continue
+        folder.mkdir(parents=True, exist_ok=True)
+        source.replace(folder / filename)
+        saved = True
+    return saved
+
+
+def _expert_episode(env, args, index, seed, *, frozen):
+    """Fill the instruction fields. Only development runs search for a solvable seed."""
+    try:
+        env.setup_demo(now_ep_num=index, seed=seed, is_test=True, **dict(args, render_freq=0))
+        fields = env.play_once()["info"]
+        if not isinstance(fields, dict):
+            raise ValueError("Missing episode instruction fields")
+        if frozen or (env.plan_success and env.check_success()):
+            return fields
+    except Exception as exc:
+        if not frozen and isinstance(exc, UnStableError):
+            return None
+        kind = "frozen" if frozen else "development"
+        raise RuntimeError(f"{args['task_name']}: expert replay failed for {kind} episode {index}") from exc
+    finally:
+        env.close_env()
+    return None
+
+
+def _episode_inputs(env, args, start, count, split, probe):
+    """Yield an instruction and a stable log key for each state to be scored."""
+    name = args["task_name"]
+    forced = probe.forced_instruction(env) if probe else None
+    frozen = None
+    if os.environ.get("ROBOTWIN_FROZEN_SEEDS", "1") != "0":
+        offset = probe.seed_offset() if probe else 0
+        frozen = load_frozen_episodes(name, count, offset=offset)
+
+    if frozen is not None:
+        print(f"[frozen] Replaying {len(frozen)} episodes of {name}")
+        for index, (seed, key) in enumerate(frozen[:count]):
+            text = forced
+            if text is None:
+                fields = _expert_episode(env, args, index, seed, frozen=True)
+                text = sample_episode_instruction(name, fields, split, seed)
+            yield index, seed, key, text
+        return
+
+    limit = int(os.environ.get("ROBOTWIN_MAX_EXPERT_SEED_ATTEMPTS", "100"))
+    if limit < 1:
+        raise ValueError("ROBOTWIN_MAX_EXPERT_SEED_ATTEMPTS must be positive")
+    seed = start
+    for index in range(count):
+        for _ in range(limit):
+            fields = _expert_episode(env, args, index, seed, frozen=False)
+            if fields is not None:
+                break
+            seed += 1
+        else:
+            raise RuntimeError(f"No expert-validated seed for {name} after {limit} attempts. Episode is unscored.")
+        text = forced if forced is not None else sample_episode_instruction(name, fields, split, seed)
+        yield index, seed, seed, text
+        seed += 1
+
+
+def _write_record(directory, file, index, *fields):
+    with (directory / file).open("a", encoding="utf-8") as stream:
+        print(f"episode{index}", *fields, sep="\t", file=stream)
+
+
+def _log_latency(directory, index, latencies, model, steps, wall):
+    timings = sorted(latencies)
+    count = len(timings)
+    total = sum(latencies)
+    model_times = getattr(model, "infer_times", None)
+    model_total = f"{sum(model_times):.4f}" if model_times else "-"
+    model_mean = f"{sum(model_times) / len(model_times):.4f}" if model_times else "-"
+
+    def percentile(fraction):
+        return timings[min(count - 1, int(fraction * count))] if count else 0.0
+
+    _write_record(directory, "_latency.txt", index,
+                  f"calls={count}", f"eval_wall_total={total:.4f}", f"eval_wall_mean={total / max(count, 1):.4f}",
+                  f"eval_wall_p50={percentile(.5):.4f}", f"eval_wall_p95={percentile(.95):.4f}",
+                  f"model_total={model_total}", f"model_mean={model_mean}", f"steps={steps}", f"episode_wall={wall:.2f}")
+
+
+def _log_motion(directory, index, env, success):
+    """Preserve the per-episode fields consumed by failure and timing analyses."""
+    outcome = "success" if success else "failure"
+    clearance = getattr(env, "_max_clearance", None)
+    if clearance is not None:
+        motion = getattr(env, "_maxdisp", None) or {}
+        target = getattr(env, "TARGET", "target")
+        moved = f"{motion[target]:.4f}" if target in motion else "-"
+        others = max((value for role, value in motion.items() if role != target), default=0.0)
+        distractor = f"{others:.4f}" if motion else "-"
+        held = getattr(env, "_max_clearance_held", -1e9)
+        grip = f"{held:.4f}" if held > -1e8 else "never_gripped"
+        threshold = getattr(env, "_clearance_thr", None) or 0.
+        _write_record(directory, "_lift.txt", index, f"max_clearance={clearance:.4f}",
+                      f"max_gripped_clearance={grip}", f"threshold={threshold:.4f}",
+                      f"target_displacement={moved}", f"max_distractor_displacement={distractor}", outcome)
+
+    distance = getattr(env, "_min_contact_d", None)
+    contacted = distance is not None and distance < 1e8
+    wants_contact_log = getattr(env, "wants_contact_log", None)
+    if contacted or (wants_contact_log and wants_contact_log()):
+        value = f"{distance:.4f}" if contacted else "never_contacted"
+        threshold = getattr(env, "_contact_thr", None) or 0.
+        _write_record(directory, "_contact.txt", index, f"min_distance={value}", f"threshold={threshold:.4f}", outcome)
+
+
+def _rollout(env, model, evaluate, skip_replans, observer):
+    """Run full decisions and let a diagnostic stop at a decision boundary."""
+    started = time.perf_counter()
+    latencies = []
+    success = False
+    if hasattr(model, "infer_times"):
+        model.infer_times = []
+    while env.take_action_cnt < env.step_lim:
+        need_obs = (not skip_replans or not hasattr(model, "should_request_observation")
+                    or model.should_request_observation())
+        observation = env.get_obs() if need_obs else None
+        before = time.perf_counter()
+        evaluate(env, model, observation)
+        latencies.append(time.perf_counter() - before)
+        if env.eval_success:
+            success = True
+            if getattr(env, "_post_success_actions", 0) >= int(getattr(env, "POST_SUCCESS_ACTIONS", 0)):
+                break
+        if observer and observer.complete():
+            break
+    return success, latencies, time.perf_counter() - started
+
+
 def eval_policy(task_name,
                 TASK_ENV,
                 args,
@@ -288,298 +428,59 @@ def eval_policy(task_name,
                 instruction_type=None,
                 skip_get_obs_within_replan=False,
                 max_success_videos=None,
-                max_failure_videos=None):
+                max_failure_videos=None,
+                *, probe=None):
     print(f"\033[34mTask Name: {args['task_name']}\033[0m")
     print(f"\033[34mPolicy Name: {args['policy_name']}\033[0m")
 
-    expert_check = True
-    TASK_ENV.suc = 0
-    TASK_ENV.test_num = 0
-
-    now_id = 0
-    succ_seed = 0
-    suc_test_seed_list = []
-
-    policy_name = args["policy_name"]
-    eval_func = eval_function_decorator(policy_name, "eval")
-    reset_func = eval_function_decorator(policy_name, "reset_model")
-
-    now_seed = st_seed
-    task_total_reward = 0
-    clear_cache_freq = args["clear_cache_freq"]
-
-    args["eval_mode"] = True
-    base_eval_video_save_dir = args.get("eval_video_save_dir")
-    saved_success_videos = 0
-    saved_failure_videos = 0
-
-    # Use frozen seeds in formal evaluation. Expert replay still populates instruction placeholders but does not select a different accepted seed.
-    frozen_seeds = None
-    if os.environ.get("ROBOTWIN_FROZEN_SEEDS", "1") != "0":
-        _sp = os.path.join("suite", "seeds", "%s.json" % task_name)
-        if os.path.exists(_sp):
-            import json as _json
-            _sd = _json.load(open(_sp, encoding="utf-8"))
-            frozen_seeds = list(_sd.get("seeds") or [])
-            if len(frozen_seeds) < test_num:
-                raise RuntimeError(
-                    "%s has only %d frozen seeds, fewer than requested %d; populate suite/seeds/%s.json first"
-                    % (task_name, len(frozen_seeds), test_num, task_name))
-            frozen_seeds = frozen_seeds[:test_num]
-            print("[frozen] %s uses %d frozen seeds (no expert seed search)" % (task_name, len(frozen_seeds)))
-
-    expert_attempts = 0
-    expert_attempt_limit = int(os.environ.get("ROBOTWIN_MAX_EXPERT_SEED_ATTEMPTS", "100"))
-    if expert_attempt_limit < 1:
-        raise ValueError("ROBOTWIN_MAX_EXPERT_SEED_ATTEMPTS must be positive")
-    while succ_seed < test_num:
-        if frozen_seeds is not None:
-
-            now_seed = frozen_seeds[succ_seed]
-
-
-        if expert_check:
-            if expert_attempts >= expert_attempt_limit:
-                raise RuntimeError(
-                    f"No expert-validated seed for {task_name} after {expert_attempt_limit} attempts; "
-                    "episode is unscored. This does not prove the task is impossible.")
-            expert_attempts += 1
-        render_freq = args["render_freq"]
-        args["render_freq"] = 0
-
-        if expert_check:
-            try:
-                TASK_ENV.setup_demo(now_ep_num=now_id, seed=now_seed, is_test=True, **args)
-                episode_info = TASK_ENV.play_once()
-                TASK_ENV.close_env()
-            except UnStableError as e:
-                # print(" -------------")
-                # print("Error: ", e)
-                # print(" -------------")
-                TASK_ENV.close_env()
-                now_seed += 1
-                args["render_freq"] = render_freq
-                continue
-            except Exception as e:
-                print(" -------------")
-                print("Error: ", e)
-                print("Stack Trace: ", traceback.format_exc())
-                print(" -------------")
-                TASK_ENV.close_env()
-                now_seed += 1
-                args["render_freq"] = render_freq
-                print("error occurs !")
-                continue
-
-        if frozen_seeds is not None or (not expert_check) or (
-                TASK_ENV.plan_success and TASK_ENV.check_success()):
-            succ_seed += 1
-            suc_test_seed_list.append(now_seed)
-            # Reset the failed-seed search budget after a usable seed: the limit counts consecutive failures, not attempts across the entire run.
-
-
-            expert_attempts = 0
-        else:
-            now_seed += 1
-            args["render_freq"] = render_freq
-            continue
-
-        args["render_freq"] = render_freq
-
-        # Record the first N seeds regardless of outcome so systems share video initial states; ROBOTWIN_VIDEO_FIRST_N defaults to 10.
-
-
-        _vid_n = int(os.environ.get("ROBOTWIN_VIDEO_FIRST_N", "10"))
-        should_record_video = base_eval_video_save_dir is not None and (succ_seed - 1) < _vid_n
-        args["eval_video_save_dir"] = base_eval_video_save_dir if should_record_video else None
-        TASK_ENV.setup_demo(now_ep_num=now_id, seed=now_seed, is_test=True, **args)
-        episode_info_list = [episode_info["info"]]
-        # Seed global template shuffling and use an independent RandomState for final instruction sampling.
-
-
-        import random as _rnd
-        _rnd.seed(int(now_seed))
-        results = generate_episode_descriptions(args["task_name"], episode_info_list, test_num)
-        instruction = np.random.RandomState(int(now_seed)).choice(results[0][instruction_type])
-        TASK_ENV.set_instruction(instruction=instruction)  # set language instruction
-        # Save the actual instruction for each episode for video and predicate auditing.
-
-        if base_eval_video_save_dir is not None:
-            try:
-                os.makedirs(base_eval_video_save_dir, exist_ok=True)
-                with open(os.path.join(base_eval_video_save_dir, "_instructions.txt"),
-                          "a", encoding="utf-8") as _f:
-                    _f.write("episode%d\tseed=%d\t%s\n" % (succ_seed - 1, now_seed, instruction))
-            except Exception:
-                pass
-
-        video_tmp_path = None
-        video_filename = None
-        if TASK_ENV.eval_video_path is not None:
-            video_suffix = _result_suffix_from_task_config(args.get("task_config"))
-            video_filename = f"episode{TASK_ENV.test_num}.mp4"
-            if video_suffix is not None:
-                video_filename = f"episode{TASK_ENV.test_num}_{video_suffix}.mp4"
-            video_stem, _ = os.path.splitext(video_filename)
-            video_tmp_path = os.path.join(TASK_ENV.eval_video_path, f".{video_stem}.tmp.mp4")
-            ffmpeg = subprocess.Popen(
-                [
-                    "ffmpeg",
-                    "-y",
-                    "-loglevel",
-                    "error",
-                    "-f",
-                    "rawvideo",
-                    "-pixel_format",
-                    "rgb24",
-                    "-video_size",
-                    video_size,
-                    "-framerate",
-                    "10",
-                    "-i",
-                    "-",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-vcodec",
-                    "libx264",
-                    "-crf",
-                    "23",
-                    video_tmp_path,
-                ],
-                stdin=subprocess.PIPE,
-            )
-            wrist_ffmpeg = None
-            wrist_tmp_path = None
-            if want_wrist_video(args):
-                wrist_tmp_path = os.path.join(TASK_ENV.eval_video_path, f".{video_stem}_wrist.tmp.mp4")
-                wrist_ffmpeg = subprocess.Popen(
-                    [
-                        "ffmpeg", "-y", "-loglevel", "error",
-                        "-f", "rawvideo", "-pixel_format", "rgb24",
-                        "-video_size", get_eval_wrist_video_size(args),
-                        "-framerate", "10", "-i", "-",
-                        "-pix_fmt", "yuv420p", "-vcodec", "libx264", "-crf", "23",
-                        wrist_tmp_path,
-                    ],
-                    stdin=subprocess.PIPE,
-                )
-            TASK_ENV._set_eval_video_ffmpeg(ffmpeg, wrist_ffmpeg)
-
-        succ = False
-        reset_func(model)
-        # Measure eval-call timing consistently and save it after any post-success recording grace period.
-        _lat = []
-        _t_ep0 = time.time()
-        if hasattr(model, "infer_times"):
-            model.infer_times = []
-        while TASK_ENV.take_action_cnt < TASK_ENV.step_lim:
-            need_obs = True
-            if skip_get_obs_within_replan and hasattr(model, "should_request_observation"):
-                need_obs = bool(model.should_request_observation())
-
-            observation = None
-            if need_obs:
-                observation = TASK_ENV.get_obs()
-            _t0 = time.time()
-            eval_func(TASK_ENV, model, observation)
-            _lat.append(time.time() - _t0)
-            if TASK_ENV.eval_success:
-                succ = True
-
-                if getattr(TASK_ENV, "_post_success_actions", 0) >= int(
-                        getattr(TASK_ENV, "POST_SUCCESS_ACTIONS", 0)):
-                    break
-
-        if base_eval_video_save_dir is not None:
-            try:
-                _n = len(_lat)
-                _srt = sorted(_lat)
-                _q = lambda f: (_srt[min(_n - 1, int(f * _n))] if _n else 0.0)  # noqa: E731
-                _mt = getattr(model, "infer_times", None)
-                _mtot = ("%.4f" % sum(_mt)) if _mt else "-"
-                _mmean = ("%.4f" % (sum(_mt) / len(_mt))) if _mt else "-"
-                with open(os.path.join(base_eval_video_save_dir, "_latency.txt"),
-                          "a", encoding="utf-8") as _f:
-                    _f.write("episode%d\tcalls=%d\teval_wall_total=%.4f\teval_wall_mean=%.4f\t"
-                             "eval_wall_p50=%.4f\teval_wall_p95=%.4f\tmodel_total=%s\tmodel_mean=%s\t"
-                             "steps=%d\tepisode_wall=%.2f\n" % (
-                                 succ_seed - 1, _n, sum(_lat), (sum(_lat) / _n if _n else 0.0),
-                                 _q(0.5), _q(0.95), _mtot, _mmean,
-                                 int(getattr(TASK_ENV, "take_action_cnt", 0)), time.time() - _t_ep0))
-            except Exception:
-                pass
-        # Record maximum lift clearance for post-run diagnostics.
-
-        _c = getattr(TASK_ENV, "_max_clearance", None)
-        if base_eval_video_save_dir is not None and _c is not None:
-            try:
-                _dt = _dd = None
-                _md = getattr(TASK_ENV, "_maxdisp", None)
-                if _md:
-                    _dt = _md.get("target")
-                    _others = [v for k, v in _md.items() if k != "target"]
-                    _dd = max(_others) if _others else 0.0
-                with open(os.path.join(base_eval_video_save_dir, "_lift.txt"),
-                          "a", encoding="utf-8") as _f:
-                    _ch = getattr(TASK_ENV, "_max_clearance_held", -1e9)
-                    _f.write("episode%d	max_clearance=%.4f	max_gripped_clearance=%s	threshold=%.4f	target_displacement=%s	max_distractor_displacement=%s	%s\n" % (
-                        succ_seed - 1, _c,
-                        ("%.4f" % _ch) if _ch > -1e8 else "never_gripped",
-                        getattr(TASK_ENV, "_clearance_thr", 0.0) or 0.0,
-                        ("%.4f" % _dt) if _dt is not None else "-",
-                        ("%.4f" % _dd) if _dd is not None else "-",
-                        "success" if succ else "failure"))
-            except Exception:
-                pass
-
-        # Record minimum contact distance, which a binary success flag does not expose.
-
-        _d = getattr(TASK_ENV, "_min_contact_d", None)
-        _want = False
+    TASK_ENV.suc = TASK_ENV.test_num = 0
+    eval_func = eval_function_decorator(args["policy_name"], "eval")
+    reset_func = eval_function_decorator(args["policy_name"], "reset_model")
+    args = dict(args, eval_mode=True)
+    clear_every = args["clear_cache_freq"]
+    video_dir = args.get("eval_video_save_dir")
+    output = args.get("eval_output_dir") or video_dir
+    directory = Path(output) if output else None
+    if directory is not None:
+        directory.mkdir(parents=True, exist_ok=True)
+    limits = {True: max_success_videos, False: max_failure_videos}
+    saved = {True: 0, False: 0}
+    prefix = int(os.environ.get("ROBOTWIN_VIDEO_FIRST_N", "10"))
+    next_seed = st_seed
+    inputs = _episode_inputs(TASK_ENV, args, st_seed, test_num, instruction_type, probe)
+    for index, seed, key, instruction in inputs:
+        next_seed = seed + 1
+        episode_args = dict(args, eval_video_save_dir=video_dir if index < prefix else None)
+        TASK_ENV.setup_demo(now_ep_num=index, seed=seed, is_test=True, **episode_args)
+        recordings = []
+        outcome = None
         try:
-            _want = bool(TASK_ENV.wants_contact_log())
-        except Exception:
-            _want = False
-        if _want and base_eval_video_save_dir is not None and _d is None:
-            _d = 1e9
-        if base_eval_video_save_dir is not None and _d is not None and (_d < 1e8 or _want):
-            try:
-                with open(os.path.join(base_eval_video_save_dir, "_contact.txt"),
-                          "a", encoding="utf-8") as _f:
-                    _f.write("episode%d	min_distance=%s	threshold=%.4f	%s\n" % (
-                        succ_seed - 1,
-                        ("never_contacted" if _d >= 1e8 else "%.4f" % _d),
-                        getattr(TASK_ENV, "_contact_thr", 0.0) or 0.0,
-                        "success" if succ else "failure"))
-            except Exception:
-                pass
+            TASK_ENV.set_instruction(instruction=instruction)
+            if directory is not None:
+                stages = getattr(TASK_ENV, "_stage_instructions", None)
+                logged = " → ".join(stages) if stages else instruction
+                _write_record(directory, "_instructions.txt", index, f"seed={key}", logged)
 
-        # task_total_reward += TASK_ENV.episode_score
-        if TASK_ENV.eval_video_path is not None:
-            TASK_ENV._del_eval_video_ffmpeg()
-            if video_tmp_path is not None and video_filename is not None and os.path.exists(video_tmp_path):
-                if succ:
-                    keep_video = max_success_videos is None or saved_success_videos < max_success_videos
-                else:
-                    keep_video = max_failure_videos is None or saved_failure_videos < max_failure_videos
-                if keep_video:
-                    video_status_dir = os.path.join(TASK_ENV.eval_video_path, "success" if succ else "failure")
-                    os.makedirs(video_status_dir, exist_ok=True)
-                    os.replace(video_tmp_path, os.path.join(video_status_dir, video_filename))
-                    if succ:
-                        saved_success_videos += 1
-                    else:
-                        saved_failure_videos += 1
-                else:
-                    os.remove(video_tmp_path)
-                # Apply the same retention policy to wrist video, using the _wrist suffix.
-                if wrist_tmp_path is not None and os.path.exists(wrist_tmp_path):
-                    if keep_video:
-                        stem, ext = os.path.splitext(video_filename)
-                        os.replace(wrist_tmp_path,
-                                   os.path.join(video_status_dir, f"{stem}_wrist{ext}"))
-                    else:
-                        os.remove(wrist_tmp_path)
+            recordings = _start_recording(TASK_ENV, episode_args, video_size)
+            session = probe.observe(TASK_ENV) if probe else nullcontext()
+            with session as observer:
+                reset_func(model)
+                succ, latencies, wall = _rollout(TASK_ENV, model, eval_func, skip_get_obs_within_replan, observer)
+                if observer:
+                    observer.write(args, model, index, key, instruction, succ, wall)
+            if directory is not None:
+                _log_latency(directory, index, latencies, model, TASK_ENV.take_action_cnt, wall)
+                _log_motion(directory, index, TASK_ENV, succ)
+            outcome = succ
+        finally:
+            if recordings:
+                limit = limits.get(outcome)
+                keep = outcome is not None and (limit is None or saved[outcome] < limit)
+                if _finish_recording(TASK_ENV, recordings, outcome, keep):
+                    saved[outcome] += 1
+            TASK_ENV.close_env(clear_cache=clear_every > 0 and (index + 1) % clear_every == 0)
+            if TASK_ENV.render_freq:
+                TASK_ENV.viewer.close()
 
         if succ:
             TASK_ENV.suc += 1
@@ -587,22 +488,14 @@ def eval_policy(task_name,
         else:
             print("\033[91mFail!\033[0m")
 
-        now_id += 1
-        TASK_ENV.close_env(clear_cache=((succ_seed + 1) % clear_cache_freq == 0))
-
-        if TASK_ENV.render_freq:
-            TASK_ENV.viewer.close()
-
         TASK_ENV.test_num += 1
 
         print(
             f"\033[93m{task_name}\033[0m | \033[94m{args['policy_name']}\033[0m | \033[92m{args['task_config']}\033[0m | \033[91m{args['ckpt_setting']}\033[0m\n"
-            f"Success rate: \033[96m{TASK_ENV.suc}/{TASK_ENV.test_num}\033[0m => \033[95m{round(TASK_ENV.suc/TASK_ENV.test_num*100, 1)}%\033[0m, current seed: \033[90m{now_seed}\033[0m\n"
+            f"Success rate: \033[96m{TASK_ENV.suc}/{TASK_ENV.test_num}\033[0m => \033[95m{round(TASK_ENV.suc/TASK_ENV.test_num*100, 1)}%\033[0m\n"
         )
-        # TASK_ENV._take_picture()
-        now_seed += 1
 
-    return now_seed, TASK_ENV.suc
+    return next_seed, TASK_ENV.suc
 
 
 def parse_args_and_config():
@@ -614,30 +507,24 @@ def parse_args_and_config():
     with open(args.config, "r", encoding="utf-8") as f:
         config = yaml.safe_load(f)
 
-    # Parse overrides
-    def parse_override_pairs(pairs):
-        override_dict = {}
-        for i in range(0, len(pairs), 2):
-            key = pairs[i].lstrip("--")
-            value = pairs[i + 1]
-            try:
-                value = eval(value)
-            except:
-                pass
-            override_dict[key] = value
-        return override_dict
-
-    if args.overrides:
-        overrides = parse_override_pairs(args.overrides)
-        config.update(overrides)
-
+    pairs = args.overrides or []
+    if len(pairs) % 2:
+        parser.error("--overrides expects key/value pairs")
+    for key, value in zip(pairs[::2], pairs[1::2]):
+        try:
+            parsed = ast.literal_eval(value)
+        except (ValueError, SyntaxError):
+            parsed = value
+        config[key.removeprefix("--")] = parsed
     return config
 
 
-if __name__ == "__main__":
+def run_cli(*, probe=None):
     from test_render import Sapien_TEST
+
     Sapien_TEST()
+    main(parse_args_and_config(), probe=probe)
 
-    usr_args = parse_args_and_config()
 
-    main(usr_args)
+if __name__ == "__main__":
+    run_cli()

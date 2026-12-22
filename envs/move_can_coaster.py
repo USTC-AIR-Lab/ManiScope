@@ -8,7 +8,7 @@ from ._compo_scene import CompoScene
 
 
 class move_can_coaster(CompoScene):
-    A_DESC = 'pill bottle'
+    A_DESC = 'can'
     GOAL = {'type': 'on', 'ref': 'coaster'}
     SPEC = [{'role': 'target',
              'kind': 'model',

@@ -69,7 +69,7 @@
       "name": "move_can_coaster",
       "dim": "D1",
       "tier": 1,
-      "ctx": "Bedside medicine",
+      "ctx": "Drink service",
       "instr": "Put the {A} on the coaster.",
       "deps": [
         26,
@@ -261,7 +261,7 @@
       "dim": "D2",
       "tier": 2,
       "ctx": "Storage",
-      "instr": "Put the {A} to the right of the plastic box.",
+      "instr": "Put the {A} upright to the right of the plastic box.",
       "deps": [
         27,
         21

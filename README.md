@@ -18,11 +18,16 @@
 
 An evaluation-only diagnostic benchmark for robotic instruction following under changed task requirements,
 built on RoboTwin 2.0 simulation resources. ManipScope separates the simulation/evaluation loop from model
-inference adapters. The bundled **formal48-v1** suite contains **48 held-out scenes** with **100 frozen
+inference adapters. The **formal48-v2-rc1** candidate contains **48 held-out scenes** with **100 frozen
 initial states per scene** in six task families: D1 skill-object transfer, D2 skill-spatial transfer,
-D3 attribute selection, D4 referring expressions, D5 skill sequences, and D6 mixed combinations. Each scene
+D3 attribute selection, D4 referring expressions, D5 skill sequences, and D7 mixed combinations. Each scene
 is linked to the RoboTwin 2.0 source tasks it derives from. Policies are trained on unmodified RoboTwin 2.0
 demonstrations; no demonstrations of the 48 evaluation scenes are provided.
+
+**Protocol status** — [Review the scene corrections](docs/PROTOCOL_V2.md) before comparing runs.
+Published results belong to **formal48-v1** at [82760d7](https://github.com/USTC-AIR-Lab/ManiScope/tree/82760d7).
+This candidate keeps the scene identifiers and has separate private inputs. It is ineligible for the
+official leaderboard.
 
 Beyond task success, [`diagnostics/`](diagnostics/README.md) tests whether a policy's choices follow the
 instruction: selection events and contact classes, failure decomposition, target reassignment on frozen
@@ -63,7 +68,7 @@ results.
 ## Evaluation contract
 
 - Runner default: 50 episodes per scene, `demo_clean`, unseen instructions. The reported policy results use
-  all 100 frozen initial states per scene (`EPISODES=100`); agents use the first 5.
+  all 100 v1 initial states per scene (`EPISODES=100`); agents use the first 5.
 - Frozen seeds are used in file order; requesting more seeds than available fails early. The formal seed
   lists are held by the organizers (digests in `protocol.lock.json`); a formal scene without a seed file
   is refused. Use `suite/gen_seeds.py` for development seeds, whose results are not leaderboard results.
@@ -74,7 +79,7 @@ results.
   Handwritten scenes retain their task-specific criteria.
 - A common evaluator does not imply identical action spaces, inference budgets, or training data.
   Report these alongside success rates; see [evaluation](docs/EVALUATION.md).
-- The checked-in scene implementations and `suite/scenes_v2.yaml` define this frozen release.
+- The checked-in scene implementations and `suite/scenes_v2.yaml` define this candidate.
   Generators produce development candidates under `out/`; do not blindly replace the release.
 
 ## Language-following diagnostics
@@ -95,8 +100,8 @@ the probe instructions: [diagnostics/README.md](diagnostics/README.md)).
 
 Each run writes one JSON record per episode under `runs/diagnostics/`; the matching scripts in
 `diagnostics/analysis/` (`rotation.py`, `controls.py`, `selection_events.py`, `first_decision.py`) produce the
-tables. Create the instrumented evaluator once with `python3 diagnostics/make_eval_diagnostic.py .`
-(a generated copy, `script/eval_diagnostic.py`, is included).
+tables. The diagnostic launcher uses the same evaluator as policy runs. Diagnostic observations
+are enabled only through `script/eval_diagnostic.py`.
 
 ## Repository
 

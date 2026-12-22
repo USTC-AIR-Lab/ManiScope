@@ -23,7 +23,7 @@ the table, is classed as push or brush.
 """
 import numpy as np
 
-VERSION = 3
+VERSION = 4
 MIN_RUN = 3
 CARRY_M = 0.02
 PUSH_M = 0.05
@@ -45,22 +45,14 @@ class GripTracker:
         self.env = env
         self.actors = dict(actors)
         robot = env.robot
-        self.side_links = {}
-        self.ap_index = {}
-        for side in ("left", "right"):
-            links = set(getattr(robot, side + "_fix_gripper_name", []) or [])
-            for joint, _, _ in getattr(robot, side + "_gripper"):
-                links.add(joint.child_link.get_name())
-            self.side_links[side] = links
-            entity = getattr(robot, side + "_entity")
-            self.ap_index[side] = entity.get_active_joints().index(getattr(robot, side + "_gripper")[0][0])
-        self.robot_links = set()
-        for ent in (robot.left_entity, robot.right_entity):
-            self.robot_links.update(l.get_name() for l in ent.get_links())
-        # Match contacts by entity identity, not by name: two objects built from the same model share a name
-        # (e.g. the two tea boxes), and matching by name credits both objects' contacts to one of them.
+        from envs._contacts import finger_ids
+
+        # Two arms may reuse link names. Match both fingers and objects by entity ID.
+        self.side_links = {side: finger_ids(robot, side) for side in ("left", "right")}
+        self.robot_links = {link.entity.global_id for arm in (robot.left_entity, robot.right_entity)
+                            for link in arm.get_links()}
         self.names = {role: a.get_name() for role, a in self.actors.items()}
-        self.by_id = {self._eid(getattr(a, "actor", a)): role for role, a in self.actors.items()}
+        self.by_id = {getattr(a, "actor", a).global_id: role for role, a in self.actors.items()}
         if len(self.by_id) != len(self.actors):
             raise ValueError("tracked objects do not have distinct entities")
         self.p0 = {r: self._pos(r) for r in self.actors}
@@ -73,62 +65,69 @@ class GripTracker:
                                             best_run_len=0, best_run_move=0.0,
                                             run={s: None for s in ("left", "right")}) for k in VARIANTS})
 
-    @staticmethod
-    def _eid(entity):
-        return int(entity.per_scene_id)
-
     def _pos(self, role):
         return np.asarray(self.actors[role].get_pose().p, dtype=float).copy()
 
     def _cmd(self, side):
         return float(getattr(self.env.robot, side + "_gripper_val"))
 
-    def _aperture(self, side):
-        """Same computation as envs/_robot_state.gripper_aperture, with the joint index cached."""
-        robot = self.env.robot
-        _, multiplier, offset = getattr(robot, side + "_gripper")[0]
-        q = (float(getattr(robot, side + "_entity").get_qpos()[self.ap_index[side]]) - offset) / multiplier
-        closed, opened = map(float, getattr(robot, side + "_gripper_scale"))
-        return min(1.0, max(0.0, (q - closed) / (opened - closed)))
+    def _touching_links(self):
+        from envs._contacts import is_physical_contact
+
+        touching = {role: set() for role in self.actors}
+        for contact in self.env.scene.get_contacts():
+            if not any(is_physical_contact(point) for point in contact.points):
+                continue
+            a, b = (body.entity.global_id for body in contact.bodies)
+            for obj, link in ((a, b), (b, a)):
+                role = self.by_id.get(obj)
+                if role is not None and link in self.robot_links:
+                    touching[role].add(link)
+        return touching
+
+    def _pinch(self, state, side, position, carry):
+        """Continue this arm's pinch and record the first qualifying grasp."""
+        state["pinch_samples"] += 1
+        run = state["run"][side]
+        if run is None:
+            run = dict(start=self.n, p=position, length=0, move=0.)
+            state["run"][side] = run
+        run["length"] += 1
+        run["move"] = max(run["move"], float(np.linalg.norm(position - run["p"])))
+        state["best_run_len"] = max(state["best_run_len"], run["length"])
+        state["best_run_move"] = max(state["best_run_move"], run["move"])
+        if state["grasp"] or run["length"] < MIN_RUN or (carry and run["move"] < CARRY_M):
+            return
+        state.update(grasp=True, first_grasp=run["start"], grasp_arm=side)
+
+    def _sample_hand(self, state, side, sensor, links, position):
+        two_fingers = len(links & self.side_links[side]) >= 2
+        if two_fingers:
+            state["min_cmd_two_fingers"] = min(state["min_cmd_two_fingers"], sensor["command"])
+            state["min_ap_two_fingers"] = min(state["min_ap_two_fingers"], sensor["aperture"])
+        for key, variant in state["v"].items():
+            kind, threshold, carry = VARIANTS[key]
+            if two_fingers and sensor[kind] <= threshold:
+                self._pinch(variant, side, position, carry)
+            else:
+                variant["run"][side] = None
 
     def sample(self):
+        from envs._robot_state import gripper_aperture
+
         self.n += 1
-        touching = {r: set() for r in self.actors}
-        for c in self.env.scene.get_contacts():
-            ea, eb = c.bodies[0].entity, c.bodies[1].entity
-            for obj, other in ((ea, eb), (eb, ea)):
-                role = self.by_id.get(self._eid(obj))
-                if role is not None and other.name in self.robot_links and len(c.points) > 0:
-                    touching[role].add(other.name)
-        sensor = {s: dict(command=self._cmd(s), aperture=self._aperture(s)) for s in ("left", "right")}
-        for role, st in self.state.items():
-            p = self._pos(role)
-            st["maxdisp"] = max(st["maxdisp"], float(np.linalg.norm(p - self.p0[role])))
-            st["maxrise"] = max(st["maxrise"], float(p[2] - self.p0[role][2]))
-            if touching[role] and not st["touched"]:
-                st["touched"], st["first_touch"] = True, self.n
-            for side in ("left", "right"):
-                two_fingers = len(touching[role] & self.side_links[side]) >= 2
-                if two_fingers:
-                    st["min_cmd_two_fingers"] = min(st["min_cmd_two_fingers"], sensor[side]["command"])
-                    st["min_ap_two_fingers"] = min(st["min_ap_two_fingers"], sensor[side]["aperture"])
-                for k, v in st["v"].items():
-                    kind, thr, carry = VARIANTS[k]
-                    pinch = two_fingers and sensor[side][kind] <= thr
-                    run = v["run"][side]
-                    if pinch:
-                        v["pinch_samples"] += 1
-                        if run is None:
-                            run = v["run"][side] = dict(start=self.n, p=p, length=0, move=0.0)
-                        run["length"] += 1
-                        run["move"] = max(run["move"], float(np.linalg.norm(p - run["p"])))
-                        v["best_run_len"] = max(v["best_run_len"], run["length"])
-                        v["best_run_move"] = max(v["best_run_move"], run["move"])
-                        if (run["length"] >= MIN_RUN and (not carry or run["move"] >= CARRY_M)
-                                and not v["grasp"]):
-                            v["grasp"], v["first_grasp"], v["grasp_arm"] = True, run["start"], side
-                    else:
-                        v["run"][side] = None
+        touching = self._touching_links()
+        sensors = {side: dict(command=self._cmd(side), aperture=gripper_aperture(self.env.robot, side))
+                   for side in self.side_links}
+        for role, state in self.state.items():
+            position = self._pos(role)
+            delta = position - self.p0[role]
+            state["maxdisp"] = max(state["maxdisp"], float(np.linalg.norm(delta)))
+            state["maxrise"] = max(state["maxrise"], float(delta[2]))
+            if touching[role] and not state["touched"]:
+                state.update(touched=True, first_touch=self.n)
+            for side, sensor in sensors.items():
+                self._sample_hand(state, side, sensor, touching[role], position)
 
     def _cls(self, st, k):
         if st["v"][k]["grasp"]:

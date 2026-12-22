@@ -15,4 +15,4 @@ scenes:
   - attr_bind_bottle          # D3 attribute binding, L1
   - ref_block_on_plate        # D4 instruction structure, L1
   - click_bell_press_stapler  # D5 skill sequence, L2
-  - move_cup_pad_mix          # D6 mixture, L2
+  - move_cup_pad_mix          # D7 mixture, L2

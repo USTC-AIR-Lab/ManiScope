@@ -1,4 +1,5 @@
 from ._base_task import Base_Task
+from ._contacts import finger_contacts
 from .utils import *
 from ._GLOBAL_CONFIGS import *
 
@@ -97,11 +98,12 @@ class handover_mic(Base_Task):
         return self.info
 
     def check_success(self):
-        microphone_pose = self.microphone.get_functional_point(0)
-        contact = self.get_gripper_actor_contact_position("018_microphone")
-        if len(contact) == 0:
+        x, _, z = self.microphone.get_functional_point(0)[:3]
+        receiver = str(self.handover_arm_tag)
+        if receiver == "left":
+            ready = x < 0 and self.robot.is_left_gripper_close() and self.robot.is_right_gripper_open()
+        else:
+            ready = x > 0 and self.robot.is_right_gripper_close() and self.robot.is_left_gripper_open()
+        if not (ready and z > 0.92):
             return False
-        close_gripper_func = self.is_left_gripper_close if self.handover_arm_tag == "left" else self.is_right_gripper_close
-        open_gripper_func = self.is_left_gripper_open if self.grasp_arm_tag == "left" else self.is_right_gripper_open
-        tag = microphone_pose[0] < 0 if self.handover_arm_tag == "left" else microphone_pose[0] > 0
-        return (close_gripper_func() and open_gripper_func() and microphone_pose[2] > 0.92 and tag)
+        return next(finger_contacts(self, self.microphone, receiver), None) is not None

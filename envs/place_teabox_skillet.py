@@ -9,7 +9,7 @@ from ._compo_scene import CompoScene
 
 class place_teabox_skillet(CompoScene):
     A_DESC = 'tea box'
-    GOAL = {'type': 'in', 'ref': 'skillet', 'r': 0.16}
+    GOAL = {'type': 'in', 'ref': 'skillet', 'r': 0.16, 'fp': None}
     SPEC = [{'role': 'target',
              'kind': 'model',
              'model': '112_tea-box',

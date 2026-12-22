@@ -1,6 +1,6 @@
 {
-  "full_description": "use appropriate arm to move the stapler to a colored mat",
-  "schema": "{A} notifies the stapler, {B} notifies the color of the mat(YOU SHOULD SAY {B} mat, or {B} colored mat), {a} notifies the arm to grab the stapler",
+  "full_description": "use appropriate arm to move the cup to a colored mat",
+  "schema": "{A} notifies the cup, {B} notifies the color of the mat(YOU SHOULD SAY {B} mat, or {B} colored mat), {a} notifies the arm to grab the cup",
   "preference": "num of words should not exceed 10",
   "seen": [
     "Grab {A} and drop it on {B} mat.",
@@ -43,14 +43,14 @@
     "Carry {A} and drop it onto the {B} mat",
     "Use {a} to shift {A} onto the {B} mat",
     "Pick {A} with {a} and place it on {B} mat",
-    "Use {a} to grab {A} and move it",
+    "Use {a} to grab {A} and move it to the {B} mat",
     "Set {A} down on the {B} mat",
     "Pick up {A} and place it on {B} mat",
-    "Grab {A} using {a} and shift it to {B}",
+    "Grab {A} using {a} and shift it to the {B} mat",
     "Relocate {A} to the {B} colored mat",
     "Use {a} to place {A} onto the {B} mat",
     "Shift {A} to the {B} mat",
-    "Pick up {A} with {a} and set it on {B}",
+    "Pick up {A} with {a} and set it on the {B} mat",
     "Carry {A} to the {B} colored mat",
     "With {a}, move {A} to the {B} mat"
   ],

@@ -52,13 +52,10 @@ SCENES = [
 S("D1-01","move_cup_pad","D1",1,[16],"Office desk","Move the {A} onto the pad.",
   {"type":"on","ref":"pad"},
   [mdl("target","021_cup",[0,1,2,3,4,5],L,QS), pad(region=CL)], desc="cup"),
-S("D1-03","move_can_coaster","D1",1,[26,30],"Bedside supplies","Put the {A} on the coaster.",
+S("D1-03","move_can_coaster","D1",1,[26,30],"Drink service","Put the {A} on the coaster.",
   {"type":"on","ref":"coaster"},
   [mdl("target","071_can",[0,1,2],L,[0.5,0.5,0.5,0.5],rot=False),
-   # Keep pill bottles upright with the source-task quaternion and rotate_rand=False.
-
-
-   mdl("coaster","019_coaster",[0],CL,QS,static=True,pad=0.05)], desc="pill bottle"),
+   mdl("coaster","019_coaster",[0],CL,QS,static=True,pad=0.05)], desc="can"),
 S("D1-05","grasp_mallet_novel","D1",2,[2,8],"Workbench","Pick up the {A}.",
   # Use the configured clearance threshold and retain gripped-clearance diagnostics; dragging on the table is not a lift.
 
@@ -88,8 +85,8 @@ S("D1-14","place_toycar_plasticbox","D1",2,[33,27],"Entryway","Put the {A} into 
   [mdl("target","057_toycar",[0,1,2,3,4,5],L,QM),
    mdl("box","062_plasticbox",[3,5],CBL,QS,mass=0.6,pad=0.05)], desc="toy car"),
 S("D1-15","place_teabox_skillet","D1",2,[24],"Kitchen preparation","Put the {A} into the skillet.",
-  # The tea box can be off-center within the wide skillet opening.
-  {"type":"in","ref":"skillet","r":0.16},
+  # The skillet point is near the far rim. Approach over the pan origin instead.
+  {"type":"in","ref":"skillet","r":0.16,"fp":None},
   [mdl("target","112_tea-box",[0,1,2,3,4],L,QU),
    mdl("skillet","106_skillet",[0,1,2,3],CBL,QS,mass=0.6,pad=0.05)], desc="tea box"),
 ]
@@ -122,7 +119,7 @@ S("D2-08","put_toycar_left_basket","D2",2,[33,21],"Household sorting","Put the {
    # Move the right basket farther out to clear the toy-car grasp path.
    mdl("basket_r","110_basket",[2,3],[[0.10,0.16],[0.0,0.06]],QS,mass=0.5,pad=0.05,
        side=1,side_x=0.195)], desc="toy car"),
-S("D2-10","place_can_right_of_plasticbox","D2",2,[27,21],"Storage shelf","Put the {A} to the right of the plastic box.",
+S("D2-10","place_can_right_of_plasticbox","D2",2,[27,21],"Storage shelf","Put the {A} upright to the right of the plastic box.",
   # Require uprightness for placement so rolling a fallen can into the region does not pass.
 
   {"type":"rel","ref":"pbox","dir":"right","gap":[0.05,0.24],"lat":0.14,"upright":True},
@@ -156,13 +153,13 @@ S("D3-04","attr_size_block_pick","D3",2,[4,45],"Block arrangement","Pick up the 
 S("D3-05","attr_category_can_plasticbox","D3",2,[27,19],"Storage shelf","Put the {A} into the plastic box.",
   {"type":"in","ref":"pbox","r":0.13},
   [mdl("target","071_can",[0,1,2,3],LL,QL,desc="can"),
-   mdl("distractor","001_bottle",[13,16],[[-0.24,-0.18],[-0.02,0.06]],QL),
+   mdl("distractor","001_bottle",[13,16],[[-0.24,-0.18],[-0.02,0.06]],QL,rot=False),
    mdl("pbox","062_plasticbox",[3,5],CBL,QS,mass=0.6,pad=0.05)],
   desc="can", note="Category selection with container placement"),
 S("D3-08","attr_size_rank_middle","D3",3,[4,28],"Household sorting","Pick up the {A}.", LIFT,
   [box("target",GRAY,C3,half=0.023,desc="medium block"),
    box("small",GRAY,L3,half=0.015), box("big",GRAY,R3,half=0.031)],
-  shuffle_slots=['target', 'd1', 'd2'], desc="medium block", note="Select the middle-sized object among three candidates"),
+  shuffle_slots=['target', 'small', 'big'], desc="medium block", note="Select the middle-sized object among three candidates"),
 S("D3-10","attr_category_press_bell","D3",1,[6,5],"Reception desk","Press the {A}.",
   {"type":"press","ref":"target","model":"050_bell","cp":0},
   [mdl("target","050_bell",[0,1],L,QS,mass=0.3,pad=0.1,desc="bell"),
@@ -180,10 +177,10 @@ S("D4-01","ref_block_on_plate","D4",1,[28],"Table clearing","Pick up the {A}.", 
 # The former basket-block candidate was excluded; use the current scene membership.
 
 S("D4-03","ref_block_behind_can","D4",2,[21,22],"General tabletop","Pick up the {A}.", LIFT,
-  [mdl("can","071_can",[0,1,2],[[-0.20,-0.14],[-0.14,-0.08]],[0.5,0.5,0.5,0.5],rot=False,static=True,pad=0.03),
-   {"role":"target","kind":"box","color":ORANGE,"half":0.025,"rel":"can","offset":[0,0.11,-0.02],
+  [mdl("can","071_can",[0,1,2],[[-0.20,-0.14],[-0.14,-0.08]],[0.5,0.5,0.5,0.5],rot=False,static=True,pad=0.03,zlim=[0.741]),
+   {"role":"target","kind":"box","color":ORANGE,"half":0.025,"rel":"can","offset":[0,0.11,0.029],
     "desc":"block behind the can"},
-   box("distractor",ORANGE,R)], desc="block behind the can", mirror=True),
+   box("distractor",ORANGE,[[0.18,0.22],[-0.15,-0.04]])], desc="block behind the can", mirror=True),
 S("D4-04","ref_second_from_left","D4",2,[3,45],"Block arrangement","Pick up the {A}.", LIFT,
   [box("d1",ORANGE,L3), box("target",ORANGE,C3,desc="second block from the left"), box("d2",ORANGE,R3)],
   desc="second block from the left", note="Ordinal selection; disable MIRROR because mirroring changes the answer"),
@@ -193,13 +190,11 @@ S("D4-05","ref_leftmost_of_four","D4",2,[3,45],"Block arrangement","Pick up the 
    box("d3",ORANGE,[[0.13,0.17],[-0.13,-0.05]])], desc="leftmost block",
   note="Ordinal selection among four candidates"),
 S("D4-06","ref_mug_next_to_bowl","D4",2,[11,48],"Table clearing","Pick up the {A}.", LIFT,
-  # Keep the requested mug clearly nearer to the bowl than the distractor. Disable mirroring because relative offsets are not mirrored.
-
-
-  [mdl("bowl","002_bowl",[1,2,3],[[-0.18,-0.12],[-0.12,-0.04]],QS,static=True,pad=0.03),
-   {"role":"target","kind":"model","model":"039_mug","ids":[0,1,2],"rel":"bowl","offset":[-0.10,0,0],
+  # Leave room for the largest bowl and mug. Mirror the offset with the anchor.
+  [mdl("bowl","002_bowl",[1,2,3],[[-0.07,-0.03],[-0.12,-0.04]],QS,static=True,pad=0.03),
+   {"role":"target","kind":"model","model":"039_mug","ids":[0,1,2],"rel":"bowl","offset":[-0.135,0,0],
     "qpos":QS,"desc":"mug next to the bowl"},
-   mdl("distractor","039_mug",[0,1,2],[[0.15,0.22],[-0.14,-0.04]],QS)], desc="mug next to the bowl",
+   mdl("distractor","039_mug",[0,1,2],[[0.18,0.22],[-0.14,-0.04]],QS)], desc="mug next to the bowl",
   mirror=True, nearest={"who":"target","ref":"bowl","rivals":["distractor"],"ratio":1.6}),
 S("D4-07","ref_not_the_red_one","D4",2,[3],"Block arrangement","Pick up the {A}.", LIFT,
   [box("target",BLUE,L,desc="block that is not red"), box("distractor",RED,R)],
@@ -226,7 +221,11 @@ def REL(ref, dir, who=None, gap=(0.05,0.22), lat=0.14):
     d = {"type":"rel","ref":ref,"dir":dir,"gap":list(gap),"lat":lat}
     if who: d["who"]=who
     return d
-BELL = lambda region=[[-0.06,0.00],[0.02,0.08]]: mdl("bell","050_bell",[0,1],region,QS,mass=0.3,pad=0.08)
+def BELL(region=None):
+    if region is None:
+        region = [[-0.06, 0.00], [0.02, 0.08]]
+    return mdl("bell", "050_bell", [0, 1], region, QS, mass=0.3, pad=0.08)
+
 
 SCENES += [
 # D5 ordered skill composition with distinct dependent actions.
@@ -248,7 +247,8 @@ S("D7-06","attr_teabox_basket_then_ring","D7",3,[23,6,19],"Kitchen preparation",
   "Put the {A} into the basket, then press the bell.",
   seq(IN("breadbasket"), PRESS("bell","050_bell")),
   [mdl("target","112_tea-box",[0,1,2],[[-0.28,-0.23],[-0.14,-0.07]],QU,desc="tea box"),
-   mdl("distractor","035_apple",[0,1],[[-0.28,-0.23],[0.01,0.07]],QU),
+   # The apple and bell share the left column after normalization. Keep their rows separate.
+   mdl("distractor","035_apple",[0,1],[[-0.28,-0.23],[-0.15,-0.10]],QU),
    mdl("breadbasket","110_basket",[0,1,2,3],[[-0.16,-0.10],[-0.02,0.05]],QS,mass=0.5,pad=0.05),
    BELL([[-0.02,0.04],[0.02,0.08]])], desc="tea box", note="Attributes x sequence"),
 
@@ -270,8 +270,8 @@ S("D7-06","attr_teabox_basket_then_ring","D7",3,[23,6,19],"Kitchen preparation",
      "min_start":0.18},
     [mdl("target","070_paymentsign",[0,1,2],C,[0.5,0.5,0.5,0.5],rot=False),
      mdl("scanner","024_scanner",[0,1,2,3,4],CL,[0,0,0.707,0.707],static=True,pad=0.08)],
-    desc="payment card",
-    note="Payment-card object with a spatial-relation goal"),
+    desc="payment sign",
+    note="QR code payment sign with a spatial-relation goal"),
 
   S("D2-13","phone_right_of_laptop","D2",2,[17,36,22],"Office desk",
     "Put the {A} to the right of the laptop.",

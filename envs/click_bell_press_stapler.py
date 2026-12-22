@@ -1,7 +1,6 @@
 from ._base_task import Base_Task
+from ._robot_state import press_side, valid_press, stapler_pressed
 from .utils import *
-import sapien
-import os
 
 
 class click_bell_press_stapler(Base_Task):
@@ -38,26 +37,23 @@ class click_bell_press_stapler(Base_Task):
         self.add_prohibit_area(self.bell, padding=0.07)
         self.add_prohibit_area(self.stapler, padding=0.05)
 
-        self.bell_arm = ArmTag("right" if self.bell.get_pose().p[0] > 0 else "left")
+        self.bell_arm = ArmTag(press_side(self.bell))
         self.stapler_arm = ArmTag("right" if self.stapler.get_pose().p[0] > 0 else "left")
-        self._bell_close = (self.is_left_gripper_close if self.bell.get_pose().p[0] < 0
-                            else self.is_right_gripper_close)
         self.stage = 0
+        self._stapler_held = False
 
     def play_once(self):
         # Stage 1: click_bell action sequence.
         a = self.bell_arm
         self.move(self.grasp_actor(self.bell, arm_tag=a, pre_grasp_dis=0.1, grasp_dis=0.1, contact_point_id=0))
-        self.move(self.move_by_displacement(a, z=-0.045))
-        self.stage_reward()
-        self.move(self.move_by_displacement(a, z=0.045))
+        self.press_and_retreat(a, 0.045)
 
         # Stage 2: press_stapler sequence. It must occur after stage 1; progress is monotonic.
         b = self.stapler_arm
         self.move(self.grasp_actor(self.stapler, arm_tag=b, pre_grasp_dis=0.1, grasp_dis=0.1, contact_point_id=2))
         self.move(self.close_gripper(arm_tag=b))
-        self.move(self.grasp_actor(self.stapler, arm_tag=b, pre_grasp_dis=0.02, grasp_dis=0.02, contact_point_id=2))
-        self.stage_reward()
+        self.move(self.grasp_actor(self.stapler, arm_tag=b, pre_grasp_dis=0.02, grasp_dis=0.02, contact_point_id=2),
+                  on_step=self.stage_reward)
 
         self.info["info"] = {
             "{A}": f"050_bell/base{self.bell_id}",
@@ -70,29 +66,21 @@ class click_bell_press_stapler(Base_Task):
     # ------------------------------------------------------------------ #
     def _bell_clicked(self):
         """Use the click_bell success predicate."""
-        if not self._bell_close():
-            return False
-        cp = self.bell.get_contact_point(0)[:3]
-        for p in self.get_gripper_actor_contact_position("050_bell"):
-            if np.all(np.abs(p[:2] - cp[:2]) < 0.025) and abs(p[2] - cp[2]) < 0.03:
-                return True
-        return False
+        return valid_press(self, self.bell)
 
     def _stapler_pressed(self):
-        """Use the press_stapler success predicate."""
-        cp = self.stapler.get_contact_point(2)[:3]
-        for p in self.get_gripper_actor_contact_position("048_stapler"):
-            if np.all(np.abs(p[:2] - cp[:2]) < 0.03) and abs(p[2] - cp[2]) < 0.03:
-                return True
-        return False
+        return stapler_pressed(self, self.stapler)
 
     def stage_reward(self):
-
-
-        if self.stage >= 1 and self._stapler_pressed():
-            self.stage = 2
-        elif self.stage < 1 and self._bell_clicked():
+        if self.stage == 0 and self._bell_clicked():
             self.stage = 1
+            # A press already in progress cannot count as the next action.
+            self._stapler_held = self._stapler_pressed()
+        elif self.stage == 1:
+            down = self._stapler_pressed()
+            if down and not self._stapler_held:
+                self.stage = 2
+            self._stapler_held = down
         return self.stage / 2.0
 
     def check_success(self):

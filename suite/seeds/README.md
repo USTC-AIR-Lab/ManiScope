@@ -1,9 +1,10 @@
 # Seed files
 
-The formal `formal48-v1` seed lists (100 expert-checked initial states per scene) are held by the
-organizers to protect the fairness of the public evaluation; official runs reuse them. Their SHA-256
-digests are recorded in `protocol.lock.json`, so an official run can be checked against the frozen
-protocol. Formal evaluation of a new policy is run by the organizers on these lists.
+The organizers hold the private lists for the published formal48-v1 protocol at revision
+82760d7. This [formal48-v2-rc1 candidate](../../docs/PROTOCOL_V2.md) has its own list of
+100 expert-checked entries per scene. The lock records SHA-256 digests. Its candidate status
+excludes these inputs from official leaderboard scoring. Keep the two versions in separate
+checkouts and generate development files only in a checkout without organizer inputs.
 
 For local development and for running the diagnostics on your own policy, generate seed files of
 the same format under the configured simulator environment:

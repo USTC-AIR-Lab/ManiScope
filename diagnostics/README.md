@@ -20,17 +20,16 @@ model internals and are implemented for Motus.
 
 ## Setup
 
-Install the benchmark as described in the top-level README (`configs/local.env`, RoboTwin assets, the
-backend of the policy to test), then create the instrumented evaluator once:
+Install the benchmark, assets and policy backend as described in the top-level README.
+The included launcher `script/eval_diagnostic.py` calls the same policy loop and enables
+[episode observations](episode_probe.py). Older setup scripts may still run
+`python3 diagnostics/make_eval_diagnostic.py .` to recreate this launcher.
 
-```bash
-python3 diagnostics/make_eval_diagnostic.py .     # writes script/eval_diagnostic.py from script/eval_policy.py
-```
-
-`script/eval_diagnostic.py` is `script/eval_policy.py` plus hooks that are inactive unless their environment
-variable is set (instruction override, target reassignment, object-pose exchange, per-episode JSONL record,
-gripper-state tracking, first-chunk recording); see the docstring of `make_eval_diagnostic.py`. A pre-generated
-copy is included.
+Each diagnostic episode restores its target and action handler before the next reset.
+Generated scenes track movement at the physics step. Handwritten role mappings record it
+after each executed action, including actions within a chunk. The first-decision probe
+keeps measured joint positions alongside commands and stops at a decision boundary.
+Step counts reflect the actions the simulator executed. A failed record write fails the run.
 
 ## Running
 
@@ -75,6 +74,9 @@ Definitions used by the scripts:
   target, *fixed* if all select the same candidate, *no move* if none displaces a candidate, *mixed*
   otherwise. The instruction-blind reference picks uniformly among the k candidates: follow k^-k, fixed
   k^(1-k). The empty-instruction runs give the instruction-independent preference.
+- **Contact identity** in tracker version 4 uses object and finger entity IDs. Speculative
+  contacts with a gap over 0.1 mm and no measurable impulse are ignored. Frozen records
+  use a seed-file digest prefix and row number for pairing across conditions and offsets.
 - **Gripper-state contact classes** (`grip_tracker.py`). *grasp*: two gripper links of one arm in contact
   with the object while that gripper is closed (finger aperture <= 0.9) for at least 3 consecutive samples
   and the object moves >= 2 cm within that run; *push*: not grasp and displaced >= 5 cm; *brush*: touched by

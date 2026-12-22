@@ -1,8 +1,6 @@
-from copy import deepcopy
 from ._base_task import Base_Task
+from ._robot_state import press_side, valid_press
 from .utils import *
-import sapien
-import math
 
 
 class click_bell(Base_Task):
@@ -34,11 +32,10 @@ class click_bell(Base_Task):
         )
 
         self.add_prohibit_area(self.bell, padding=0.07)
-        self.check_arm_function = self.is_left_gripper_close if self.bell.get_pose().p[0] < 0 else self.is_right_gripper_close
 
     def play_once(self):
         # Choose the arm to use: right arm if the bell is on the right side (positive x), left otherwise
-        arm_tag = ArmTag("right" if self.bell.get_pose().p[0] > 0 else "left")
+        arm_tag = ArmTag(press_side(self.bell))
 
         # Move the gripper above the top center of the bell and close the gripper to simulate a click
         # Note: grasp_actor here is not used to grasp the bell, but to simulate a touch/click action
@@ -51,33 +48,12 @@ class click_bell(Base_Task):
             contact_point_id=0,  # Targeting the bell's top center
         ))
 
-        # Move the gripper downward to touch the top center of the bell
-        self.move(self.move_by_displacement(arm_tag, z=-0.045))
+        self.press_and_retreat(arm_tag, 0.045)
 
-        # Check whether the simulated click action was successful
-        self.check_success()
-
-        # Move the gripper back up to the original position (no need to lift or grasp the bell)
-        self.move(self.move_by_displacement(arm_tag, z=0.045))
-
-        # Check success again if needed (optional, based on your task logic)
-        self.check_success()
-
-        # Record which bell and arm were used in the info dictionary
         self.info["info"] = {"{A}": f"050_bell/base{self.bell_id}", "{a}": str(arm_tag)}
         return self.info
 
-
     def check_success(self):
-        if self.stage_success_tag:
-            return True
-        if not self.check_arm_function():
-            return False
-        bell_pose = self.bell.get_contact_point(0)[:3]
-        positions = self.get_gripper_actor_contact_position("050_bell")
-        eps = [0.025, 0.025]
-        for position in positions:
-            if (np.all(np.abs(position[:2] - bell_pose[:2]) < eps) and abs(position[2] - bell_pose[2]) < 0.03):
-                self.stage_success_tag = True
-                return True
-        return False
+        if not self.stage_success_tag:
+            self.stage_success_tag = valid_press(self, self.bell)
+        return self.stage_success_tag

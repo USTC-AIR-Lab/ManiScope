@@ -15,7 +15,7 @@ class ref_block_on_plate_mix(CompoScene):
              'kind': 'model',
              'model': '003_plate',
              'ids': [0],
-             'region': [[-0.06, 0.06], [-0.15, -0.04]],
+             'region': [[-0.015, 0.025], [-0.15, -0.04]],
              'qpos': [0.5, 0.5, 0.5, 0.5],
              'static': True,
              'pad': 0.03,
@@ -37,7 +37,7 @@ class ref_block_on_plate_mix(CompoScene):
              'kind': 'model',
              'model': '057_toycar',
              'ids': [0, 1, 2, 3],
-             'region': [[-0.18, -0.1], [-0.14, -0.04]],
+             'region': [[-0.22, -0.18], [-0.14, -0.04]],
              'qpos': [0.5, 0.5, 0.5, 0.5],
              'rot': False,
              'pad': 0.06}]

@@ -1,0 +1,28 @@
+{
+  "seen": [
+    "Drop {A} into {B}.",
+    "Put {A} into {B}.",
+    "Move {A} to {B} using the arms.",
+    "Move {A} into {B}.",
+    "With arms, place {A} into {B}.",
+    "Place {A} in {B} using the arms.",
+    "Place {A} into {B}.",
+    "Transfer {A} into {B}.",
+    "Transfer {A} into {B} using your arms.",
+    "Use arms to move {A} into {B}.",
+    "Use the arms to move {A} into {B}.",
+    "Use the arms to transfer {A} into {B}.",
+    "Move {A} to {B}.",
+    "Transfer {A} to {B} located to the table left.",
+    "Use arms to move {A} to {B} on the table left.",
+    "Place {A} into {B} on the left.",
+    "Drop {A} into {B} to the left of the table."
+  ],
+  "unseen": [
+    "Move {A} into {B} on the left of the table.",
+    "Drop {A} into {B} on the left.",
+    "Put {A} into {B} on the left of the table.",
+    "Place {A} into {B} to the left of the table.",
+    "Transfer {A} into {B} on the left."
+  ]
+}

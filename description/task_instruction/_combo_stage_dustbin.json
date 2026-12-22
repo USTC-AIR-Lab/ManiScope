@@ -1,0 +1,37 @@
+{
+  "seen": [
+    "Take {A} and place it into {B}.",
+    "Use the arms to transfer {A} into {B}.",
+    "Move {A} to {B} using the arms.",
+    "Drop {A} into {B}.",
+    "With arms, place {A} into {B}.",
+    "Carefully grab {A} and position it in {B}.",
+    "Using arms, pick up {A}, dropping it into {B}.",
+    "Place {A} into {B} after taking it.",
+    "Transfer {A} into {B} using your arms.",
+    "Using arms, grab {A} and put it in {B}.",
+    "Take {A} and drop it in {B}.",
+    "Use arms to pick {A} and drop it in {B}.",
+    "Pick {A} and move it into {B}.",
+    "Grab {A} and put it in {B}.",
+    "Put {A} into {B}.",
+    "Place {A} in {B} using the arms.",
+    "Use the arms to move {A} into {B}.",
+    "Grab {A} and drop it into {B}.",
+    "Lift {A} and drop it into {B}.",
+    "Carry {A} and drop it into {B}.",
+    "Transfer {A} to {B} located to the table left.",
+    "Use arms to move {A} to {B} on the table left.",
+    "Grab {A} and drop it into {B} to the left of the table.",
+    "Pick {A} from the table and place it inside {B}.",
+    "Take {A} and place it into {B} on the left."
+  ],
+  "unseen": [
+    "Pick up {A} and toss it into {B}.",
+    "Use arms to grab {A} and drop it into {B}.",
+    "Pick {A}, drop it into {B}.",
+    "Grab {A} and place it in {B}.",
+    "Pick up {A} and drop it into {B}.",
+    "Move {A} into {B} on the left of the table."
+  ]
+}

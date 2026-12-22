@@ -16,6 +16,7 @@ The policy is looked up in suite/policies.yaml. Without --start-server the serve
 one record per episode; finished jobs are skipped on re-run. Analyse with diagnostics/analysis/*.py.
 """
 import argparse
+import hashlib
 import json
 import os
 import signal
@@ -111,16 +112,44 @@ def start_server(meta, gpu, port, log):
     raise SystemExit("server start timeout")
 
 
+def prepare_output(root):
+    """Prevent old numeric seed keys and current file/row IDs from mixing."""
+    root.mkdir(parents=True, exist_ok=True)
+    marker = root / "protocol.sha256"
+    digest = hashlib.sha256((REPO / "protocol.lock.json").read_bytes()).hexdigest()
+    if marker.exists():
+        if marker.read_text().strip() != digest:
+            raise SystemExit("Diagnostic protocol changed. Use a separate --out directory.")
+        return
+    if any(root.glob("*/*/job.json")) or any(root.glob("*/*/probe.jsonl")):
+        raise SystemExit("Legacy diagnostic results detected. Use a separate --out directory.")
+    marker.write_text(digest + "\n")
+
+
+def completed(outdir, job):
+    manifest = outdir / "job.json"
+    records = outdir / "probe.jsonl"
+    if not manifest.exists() or not records.exists():
+        return False
+    expected = dict(job, rc=0, records=job["episodes"])
+    if json.loads(manifest.read_text()) != expected:
+        return False
+    with records.open() as stream:
+        return sum(1 for _ in stream) == job["episodes"]
+
+
 def run_job(meta, port, gpu, outdir, job):
     outdir.mkdir(parents=True, exist_ok=True)
     probe_log = outdir / "probe.jsonl"
     if probe_log.exists():
         probe_log.unlink()
+    # Conditions are owned by this job, including intentionally blank prompts.
     env = base_env()
+    for key in ("TARGET_ROLE", "SWAP", "INSTRUCTION", "ROLES", "GRIP", "FIRST_CHUNK"):
+        env.pop("PROBE_" + key, None)
     env.update(CUDA_VISIBLE_DEVICES=str(gpu), ROBOTWIN_FROZEN_SEEDS="1" if job["frozen"] else "0",
                ROBOTWIN_VIDEO_FIRST_N="2", EVAL_WRIST_VIDEO="0", PROBE_LOG=str(probe_log),
-               PROBE_CONDITION=job["condition"], PROBE_SEED_OFFSET=str(job.get("seed_offset", 0)),
-               PROBE_TOOLS=str(REPO / "diagnostics"))
+               PROBE_CONDITION=job["condition"], PROBE_SEED_OFFSET=str(job.get("seed_offset", 0)))
     for key, var in (("target_role", "PROBE_TARGET_ROLE"), ("swap", "PROBE_SWAP")):
         if job.get(key):
             env[var] = job[key]
@@ -176,14 +205,16 @@ def main():
     meta = yaml.safe_load(open(REPO / "suite/policies.yaml"))["policies"][a.policy]
     port = a.port or int(meta["port"])
     root = Path(a.out) / a.diagnostic / a.policy
-    root.mkdir(parents=True, exist_ok=True)
+    prepare_output(root)
     srv = start_server(meta, a.gpu, port, root / "server.log") if a.start_server else None
     failed = []
     try:
         for i, (name, job) in enumerate(jobs, 1):
             outdir = root / job["task"] / name
-            done = outdir / "job.json"
-            if done.exists() and json.loads(done.read_text()).get("records") == job["episodes"]:
+            if job["frozen"]:
+                seeds = REPO / "suite/seeds" / (job["task"] + ".json")
+                job["seed_file_sha256"] = hashlib.sha256(seeds.read_bytes()).hexdigest()
+            if completed(outdir, job):
                 continue
             t0 = time.time()
             ok = run_job(meta, port, a.gpu, outdir, job)

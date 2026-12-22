@@ -1,6 +1,6 @@
 from ._base_task import Base_Task
+from ._placement_judge import grasped_clearance, world_bounds
 from .utils import *
-import sapien
 import os
 import json
 
@@ -55,6 +55,7 @@ class attr_bind_soap_box(Base_Task):
             self._z0[k] = float(v.get_pose().p[2])
 
         self.object = self.objects["target"]
+        self._bottom0 = float(world_bounds(self.object)[0][2])
         self.arm_tag = ArmTag("right" if self.object.get_pose().p[0] > 0 else "left")
         self._logged = False
         self._wrong_lifted = False
@@ -90,7 +91,7 @@ class attr_bind_soap_box(Base_Task):
             self._log_once(wrong[0])
         if getattr(self, "_wrong_lifted", False):
             return False
-        if self._lifted("target"):
+        if grasped_clearance(self, self.object, self._bottom0, self.LIFT_H):
             self._log_once("target")
             return True
         return False

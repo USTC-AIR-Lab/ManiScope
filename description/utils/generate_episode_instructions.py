@@ -4,6 +4,9 @@ from typing import List, Dict, Any
 import os
 import argparse
 import random
+from functools import lru_cache
+from itertools import cycle, islice
+from pathlib import Path
 import yaml
 
 current_file_path = os.path.abspath(__file__)
@@ -12,120 +15,55 @@ parent_directory = os.path.dirname(current_file_path)
 
 def extract_placeholders(instruction: str) -> List[str]:
     """Extract all placeholders of the form {X} from an instruction."""
-    placeholders = re.findall(r"{([^}]+)}", instruction)
-    return placeholders
+    return re.findall(r"{([^}]+)}", instruction)
 
-def filter_instructions(instructions: List[str], episode_params: Dict[str, str]) -> List[str]:
-    """
-    Filter instructions to only include those that have all placeholders
-    matching the available episode parameters. No more, no less.
-    Also accept instructions that don't contain arm placeholder {[a-z]}.
-    """
-    filtered_instructions = []
-    random.shuffle(instructions)
 
-    for instruction in instructions:
-        placeholders = extract_placeholders(instruction)
-        # Remove {} from episode_params keys for comparison
-        stripped_episode_params = {key.strip("{}"): value for key, value in episode_params.items()}
+def _is_arm(field):
+    return len(field) == 1 and "a" <= field <= "z"
 
-        # Get all arm-related parameters (single lowercase letters)
-        arm_params = {key for key in stripped_episode_params.keys() if len(key) == 1 and "a" <= key <= "z"}
-        non_arm_params = set(stripped_episode_params.keys()) - arm_params
 
-        # Accept if we have exact match OR if the only missing parameters are arm parameters
-        if set(placeholders) == set(stripped_episode_params.keys()) or (
-                # Special case: accept if the only difference is missing arm parameters
-                arm_params and set(placeholders).union(arm_params) == set(stripped_episode_params.keys()) and
-                not arm_params.intersection(set(placeholders))):
-            filtered_instructions.append(instruction)
+def filter_instructions(instructions, episode_params, *, rng=random):
+    """Match every object field. Arm hints can be omitted as a group."""
+    fields = {key.strip("{}") for key in episode_params}
+    objects = {key for key in fields if not _is_arm(key)}
+    rng.shuffle(instructions)
+    return [text for text in instructions if set(extract_placeholders(text)) in (fields, objects)]
 
-    return filtered_instructions
+
+@lru_cache(maxsize=256)
+def _object_pool(value):
+    path = Path(parent_directory).parent / "objects_description" / (value + ".json")
+    if "/" not in value and "\\" not in value and not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _object_description(value, split, rng):
+    """Expand an asset ID or preserve a literal description from the scene."""
+    data = _object_pool(value)
+    if data is None:
+        return value
+    pool = data.get(split) or data["seen"]
+    return "the " + rng.choice(pool)
+
+
+def _render(instruction, episode_params, split, rng):
+    for field, value in episode_params.items():
+        key = field.strip("{}")
+        if _is_arm(key):
+            value = f"the {value} arm"
+        else:
+            value = _object_description(value, split, rng)
+        instruction = instruction.replace("{" + key + "}", value)
+    return instruction
 
 
 def replace_placeholders(instruction: str, episode_params: Dict[str, str]) -> str:
-    """Replace all {X} placeholders in the instruction with corresponding values from episode_params.
-    For arm placeholders {[a-z]}, add 'the ' in front and ' arm' after the value.
-    If the value is a path to an existing JSON file, randomly choose one 'description' item and prepend 'the'.
-    If the value contains '\' or '/' but the file does not exist, print a bold warning.
-    """
-    # Remove {} from episode_params keys for replacement
-    stripped_episode_params = {key.strip("{}"): value for key, value in episode_params.items()}
-
-    for key, value in stripped_episode_params.items():
-        placeholder = "{" + key + "}"
-        # Check if the value contains '\' or '/'
-        if "\\" in value or "/" in value:
-            json_path = os.path.join(
-                os.path.join(parent_directory, "../objects_description"),
-                value + ".json",
-            )
-            if not os.path.exists(json_path):
-                print(f"\033[1mERROR: '{json_path}' looks like a description file, but does not exist.\033[0m")
-                exit()
-
-        # Check if the value is a path to an existing JSON file
-        json_path = os.path.join(os.path.join(parent_directory, "../objects_description"), value + ".json")
-        if os.path.exists(json_path):
-            with open(json_path, "r") as f:
-                json_data = json.load(f)
-            # Randomly choose one description and prepend 'the'
-            description = random.choice(json_data.get("seen", []))
-            value = f"the {description}"
-        # Check if the key is a single lowercase letter (arm placeholder)
-        elif len(key) == 1 and "a" <= key <= "z":
-            value = f"the {value} arm"
-        else:
-            value = f"{value}"
-
-        instruction = instruction.replace(placeholder, value)
-
-    return instruction
+    return _render(instruction, episode_params, "seen", random)
 
 
 def replace_placeholders_unseen(instruction: str, episode_params: Dict[str, str]) -> str:
-    """Similar to replace_placeholders but uses 'unseen' descriptions from JSON files.
-    For arm placeholders {[a-z]}, add 'the ' in front and ' arm' after the value.
-    If the value is a path to an existing JSON file, randomly choose one 'unseen' description and prepend 'the'.
-    If the value contains '\' or '/' but the file does not exist, print a bold warning.
-    """
-    # Remove {} from episode_params keys for replacement
-    stripped_episode_params = {key.strip("{}"): value for key, value in episode_params.items()}
-
-    for key, value in stripped_episode_params.items():
-        placeholder = "{" + key + "}"
-        # Check if the value contains '\' or '/'
-        if "\\" in value or "/" in value:
-            json_path = os.path.join(
-                os.path.join(parent_directory, "../objects_description"),
-                value + ".json",
-            )
-            if not os.path.exists(json_path):
-                print(f"\033[1mERROR: '{json_path}' looks like a description file, but does not exist.\033[0m")
-                exit()
-
-        # Check if the value is a path to an existing JSON file
-        json_path = os.path.join(os.path.join(parent_directory, "../objects_description"), value + ".json")
-        if os.path.exists(json_path):
-            with open(json_path, "r") as f:
-                json_data = json.load(f)
-            # Randomly choose one unseen description and prepend 'the'
-            if "unseen" in json_data and json_data["unseen"]:
-                description = random.choice(json_data.get("unseen", []))
-                value = f"the {description}"
-            else:
-                # Fall back to seen descriptions if unseen is empty
-                description = random.choice(json_data.get("seen", []))
-                value = f"the {description}"
-        # Check if the key is a single lowercase letter (arm placeholder)
-        elif len(key) == 1 and "a" <= key <= "z":
-            value = f"the {value} arm"
-        else:
-            value = f"{value}"
-
-        instruction = instruction.replace(placeholder, value)
-
-    return instruction
+    return _render(instruction, episode_params, "unseen", random)
 
 
 def load_task_instructions(task_name: str) -> Dict[str, Any]:
@@ -181,61 +119,54 @@ def save_episode_descriptions(task_name: str, setting: str, generated_descriptio
                 indent=2,
             )
 
-def generate_episode_descriptions(task_name: str, episodes: List[Dict[str, str]], max_descriptions: int = 1000000):
-    """
-    Generate descriptions for episodes by replacing placeholders in instructions with parameter values.
-    For each episode, filter instructions that have matching placeholders and generate up to
-    max_descriptions by replacing placeholders with parameter values.
-    Now also generates unseen descriptions.
-    """
-    # Load task instructions
-    task_data = load_task_instructions(task_name)
-    seen_instructions = task_data.get("seen", [])
-    unseen_instructions = task_data.get("unseen", [])
-
-    # Store generated descriptions for each episode
-    all_generated_descriptions = []
-
-    # Process each episode
-    for i, episode in enumerate(episodes):
-        # Filter instructions that have all placeholders matching episode parameters
-        filtered_seen_instructions = filter_instructions(seen_instructions, episode)
-        filtered_unseen_instructions = filter_instructions(unseen_instructions, episode)
-
-        if filtered_seen_instructions == [] and filtered_unseen_instructions == []:
-            print(f"Episode {i}: No valid instructions found")
+def generate_episode_descriptions(task_name: str, episodes: List[Dict[str, str]],
+                                  max_descriptions: int = 1000000, *, rng=random):
+    """Expand valid templates in shuffled order, resampling asset descriptions each pass."""
+    templates = load_task_instructions(task_name)
+    results = []
+    for index, episode in enumerate(episodes):
+        pools = {split: filter_instructions(templates.get(split, []), episode, rng=rng)
+                 for split in ("seen", "unseen")}
+        if not any(pools.values()):
             continue
+        result = {"episode_index": index}
+        for split, pool in pools.items():
+            sampled = islice(cycle(pool), max_descriptions)
+            result[split] = [_render(text, episode, split, rng) for text in sampled]
+        results.append(result)
+    return results
 
-        # Generate seen descriptions by replacing placeholders
-        seen_episode_descriptions = []
-        flag_seen = True
-        while (len(seen_episode_descriptions) < max_descriptions and flag_seen and filtered_seen_instructions):
 
-            for instruction in filtered_seen_instructions:
-                if len(seen_episode_descriptions) >= max_descriptions:
-                    flag_seen = False
-                    break
-                description = replace_placeholders(instruction, episode)
-                seen_episode_descriptions.append(description)
+def sample_episode_instruction(task_name, episode, split, seed):
+    """Keep the full-run pool size fixed, even for a single episode or a diagnostic chunk."""
+    from numpy.random import RandomState
 
-        # Generate unseen descriptions by replacing placeholders
-        unseen_episode_descriptions = []
-        flag_unseen = True
-        while (len(unseen_episode_descriptions) < max_descriptions and flag_unseen and filtered_unseen_instructions):
-            for instruction in filtered_unseen_instructions:
-                if len(unseen_episode_descriptions) >= max_descriptions:
-                    flag_unseen = False
-                    break
-                description = replace_placeholders_unseen(instruction, episode)
-                unseen_episode_descriptions.append(description)
+    seed = int(seed)
+    results = generate_episode_descriptions(task_name, [episode], 100, rng=random.Random(seed))
+    if not results or not results[0].get(split):
+        raise ValueError(f"{task_name}: no {split} template matches the episode fields")
+    return str(RandomState(seed).choice(results[0][split]))
 
-        all_generated_descriptions.append({
-            "episode_index": i,
-            "seen": seen_episode_descriptions,
-            "unseen": unseen_episode_descriptions,
-        })
 
-    return all_generated_descriptions
+def stage_instructions(first, second, *, split, seed, pin=False):
+    """Choose diagnostic stage prompts once, with the same object names in both stages."""
+    rng = random.Random(0 if pin else int(seed))
+    names = {}
+    prompts = []
+    for task, fields in (first, second):
+        bound = {}
+        for key, value in fields.items():
+            if value not in names:
+                names[value] = _object_description(value, split, rng)
+            bound[key] = names[value]
+        templates = load_task_instructions(task)
+        pool = filter_instructions(templates.get(split) or templates["seen"], bound, rng=rng)
+        if not pool:
+            raise ValueError(f"{task}: no matching diagnostic stage instruction")
+        prompts.append(_render(pool[0], bound, split, rng))
+        if first == second:
+            return prompts[0], prompts[0]
+    return tuple(prompts)
 
 
 if __name__ == "__main__":
